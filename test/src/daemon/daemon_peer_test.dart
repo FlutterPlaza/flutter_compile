@@ -394,8 +394,9 @@ void main() {
         expect(result[Constants.globalSdkVersionKey], '3.24.0');
       });
 
-      test('config.list reports the project override in the documented shape',
-          () async {
+      test(
+          'config.list reports the project override beside the machine-wide '
+          'values', () async {
         final project = makeProject('workspace');
         await writeMachine(Constants.codePushAppIdKey, 'machine-app');
         await writeProject(project, Constants.codePushAppIdKey, 'project-app');
@@ -407,9 +408,9 @@ void main() {
 
         expect(msg['error'], isNull);
         final result = msg['result'] as Map<String, dynamic>;
-        // The flat half stays the machine-wide file, exactly as
-        // documented — a client rendering rows is not silently handed
-        // a different value than `fcp config list` prints.
+        // The flat half stays the machine-wide file, the values
+        // `fcp config list` prints — a client rendering rows is not
+        // silently handed a different value than the command shows.
         expect(result[Constants.codePushAppIdKey], 'machine-app');
 
         final advisories = result[kConfigAdvisoriesKey] as Map<String, dynamic>;
