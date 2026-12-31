@@ -16,7 +16,7 @@
 - `fcp codepush release --build` and `fcp codepush patch --build` check your saved login before the build starts.
 - `fcp codepush init` scaffolds the current Android integration and updates files it scaffolded in earlier versions; files you edited by hand are left untouched, with a note saying what still needs changing.
 - On Windows, `fcp codepush init` and `fcp codepush keys` agree on where your signing keypair lives. A keypair an earlier version wrote elsewhere is moved, or keeps being used where it is; it is never replaced automatically.
-- The package no longer includes the HTML pages under `docs/`. The documentation is at [codepush.flutterplaza.com/docs](https://codepush.flutterplaza.com/docs) and in the README.
+- The package no longer includes the HTML pages under `docs/`. The maintained documentation is the README and [codepush.flutterplaza.com/docs](https://codepush.flutterplaza.com/docs); `--help` on any command lists its options.
 
 ## 0.19.15-rc.11
 
