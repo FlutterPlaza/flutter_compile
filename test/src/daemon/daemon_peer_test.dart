@@ -351,8 +351,8 @@ void main() {
 
     // The RPCs are the IDE's whole view of code push, and this is the
     // surface the per-project app id changed: `directory` selects which
-    // file answers, and the advisory payloads are documented as public
-    // API in `docs/daemon-api.html`. Asserting the shapes here is what
+    // file answers, and the advisory payloads are part of the daemon's
+    // public interface. Asserting the shapes here is what
     // stops the CLI and the daemon drifting apart again — the split
     // that made `config.get` and `codepush.status` disagree about which
     // app a workspace belongs to.
