@@ -750,36 +750,106 @@ void main() {
       expect(parsed(['--rollout', '9' * 20]), isNull);
     });
 
-    test('baselineArgCheck: warnings, and the empty-value reject', () {
+    test(
+        'baselineArgCheck: under --build every value and spelling is '
+        'refused, without a look at the file', () {
       final baseline = File(
         '${Directory.systemTemp.createTempSync('fcp_base').path}/b.so',
       )..writeAsBytesSync([1]);
       addTearDown(() => baseline.parent.deleteSync(recursive: true));
 
-      // Valid baseline WITHOUT --build: read by nothing — the quiet
-      // misreading must warn, not silently ignore.
-      cmd.parsedArgs = cmd.argParser.parse(['--baseline', baseline.path]);
-      expect(cmd.baselineArgCheck().$1, contains('only used together'));
-
-      // Missing baseline WITH --build: full-snapshot advisory.
-      cmd.parsedArgs = cmd.argParser.parse(
-        ['--build', '--baseline', '/definitely/not/b.so'],
-      );
-      expect(cmd.baselineArgCheck().$1, contains('full snapshot'));
-
-      // Valid + --build: silent.
-      cmd.parsedArgs = cmd.argParser.parse(
+      for (final args in [
         ['--build', '--baseline', baseline.path],
-      );
-      expect(cmd.baselineArgCheck(), (null, null));
+        ['--build', '--baseline=${baseline.path}'],
+        // Order on the command line is not a way round it.
+        ['--baseline', baseline.path, '--build'],
+        // A file that is not there used to mean "upload in full" and a
+        // file that is there "upload a diff": the verdict must not
+        // depend on a stat that can change while the build runs.
+        ['--build', '--baseline', '/definitely/not/b.so'],
+        ['--build', '--baseline=/definitely/not/b.so'],
+        // Blank is refused with the same text — "remove it" is the
+        // remedy either way.
+        ['--build', '--baseline', ''],
+        ['--build', '--baseline='],
+        ['--build', '--baseline', '   '],
+        // Repeated: the parser keeps the last value; the option is
+        // still present.
+        ['--build', '--baseline', '', '--baseline', baseline.path],
+      ]) {
+        cmd.parsedArgs = cmd.argParser.parse(args);
+        expect(
+          cmd.baselineArgCheck(),
+          (null, CodePushPatchSubCommand.baselineUnsupportedMessage),
+          reason: '$args',
+        );
+      }
+    });
 
-      // Present-but-blank REJECTS like the four flags beside it —
-      // pre-fix it silently uploaded a full snapshot with both
-      // advisories suppressed.
-      cmd.parsedArgs = cmd.argParser.parse(['--baseline', '']);
-      final (warning, error) = cmd.baselineArgCheck();
-      expect(warning, isNull);
-      expect(error, contains('Empty --baseline'));
+    test(
+        'the --build --baseline refusal says what is refused, why, and '
+        'what to do instead', () {
+      const refusal = CodePushPatchSubCommand.baselineUnsupportedMessage;
+      expect(refusal, contains('--baseline is not supported'));
+      expect(refusal, contains('cannot be applied by installed apps'));
+      // The operator must be able to tell that nothing was spent.
+      expect(refusal, contains('Nothing was built or uploaded'));
+      expect(refusal, contains('Remove --baseline'));
+    });
+
+    test(
+        'baselineArgCheck: without --build the option is ignored with an '
+        'advisory, and an empty value is still rejected', () {
+      final baseline = File(
+        '${Directory.systemTemp.createTempSync('fcp_base').path}/b.so',
+      )..writeAsBytesSync([1]);
+      addTearDown(() => baseline.parent.deleteSync(recursive: true));
+
+      // Read by nothing on this path — the quiet misreading must warn,
+      // not silently ignore, whatever the value names.
+      for (final args in [
+        ['--baseline', baseline.path],
+        ['--baseline=${baseline.path}'],
+        ['--baseline', '/definitely/not/b.so'],
+        ['--no-build', '--baseline', baseline.path],
+      ]) {
+        cmd.parsedArgs = cmd.argParser.parse(args);
+        expect(
+          cmd.baselineArgCheck(),
+          (CodePushPatchSubCommand.baselineIgnoredWarning, null),
+          reason: '$args',
+        );
+      }
+      // The advisory used to say "only used together with --build":
+      // it must no longer send the operator to the refused spelling.
+      expect(
+        CodePushPatchSubCommand.baselineIgnoredWarning,
+        allOf(contains('not supported'), isNot(contains('--build'))),
+      );
+
+      // Present-but-blank REJECTS like the four flags beside it, and
+      // must not ask for a baseline path any more.
+      for (final blank in ['', '  ']) {
+        cmd.parsedArgs = cmd.argParser.parse(['--baseline', blank]);
+        final (warning, error) = cmd.baselineArgCheck();
+        expect(warning, isNull, reason: '"$blank"');
+        expect(
+          error,
+          allOf(
+            contains('Empty --baseline'),
+            contains('not supported'),
+            contains('remove it'),
+            isNot(contains('Pass a baseline')),
+          ),
+          reason: '"$blank"',
+        );
+      }
+
+      // No option: silent in both modes.
+      cmd.parsedArgs = cmd.argParser.parse([]);
+      expect(cmd.baselineArgCheck(), (null, null));
+      cmd.parsedArgs = cmd.argParser.parse(['--build']);
+      expect(cmd.baselineArgCheck(), (null, null));
     });
 
     test('platformArgOrError: normalize, validate, never silently drop', () {

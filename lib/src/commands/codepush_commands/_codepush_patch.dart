@@ -11,7 +11,10 @@ import 'package:flutter_compile/src/shared/ios_patch_entry_target.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushPatchSubCommand extends Command<int> {
-  CodePushPatchSubCommand(this._logger) {
+  CodePushPatchSubCommand(
+    this._logger, {
+    CodePushBuildService? buildService,
+  }) : _injectedBuildService = buildService {
     argParser
       ..addOption('release-id', help: 'The release ID to patch against.')
       ..addOption(
@@ -33,10 +36,11 @@ class CodePushPatchSubCommand extends Command<int> {
         help: 'Additional --dart-define values to forward to flutter build '
             'when --build is used. Repeat for multiple values.',
       )
-      ..addOption(
-        'baseline',
-        help: 'Path to the baseline snapshot for binary diffing.',
-      )
+      // Not supported in this version: [baselineArgCheck] refuses it
+      // under --build. It stays parseable — and hidden from --help —
+      // so a script that still passes it gets that explanation
+      // rather than "Could not find an option named".
+      ..addOption('baseline', hide: true)
       ..addOption(
         'signing-key',
         help: 'Path to RSA private key for signing the patch.',
@@ -109,6 +113,10 @@ class CodePushPatchSubCommand extends Command<int> {
   }
 
   final Logger _logger;
+
+  /// Test seam: a build service injected by tests; production
+  /// construction happens in [run].
+  final CodePushBuildService? _injectedBuildService;
 
   /// Warn when the target [release] (its server JSON, or null when it
   /// could not be fetched) was recorded as built without the
@@ -698,45 +706,51 @@ class CodePushPatchSubCommand extends Command<int> {
     return 'Rollout percentage must be an integer between 1 and 100.';
   }
 
-  /// The pre-build `--baseline` check: (warning, error). Present-
-  /// but-blank is an ERROR like every other boundary read (an unset
-  /// CI variable — pre-fix it silently uploaded a full snapshot
-  /// with BOTH advisories suppressed by the isEmpty guards). The
-  /// path value is deliberately NOT trimmed for the stat (a leading
-  /// space can be a legitimate filename; the trim below only
-  /// classifies blank-as-unset), matching the late reader. The
-  /// two advisory directions stay warnings, not exits: without
-  /// `--build` the flag is read by nothing (the diff comes from the
-  /// freshly built snapshot) — the quiet misreading worth flagging;
-  /// with `--build`, a path that does not exist means a
-  /// full-snapshot upload, legitimate but worth saying where the
-  /// operator can still cheaply abort (the packaging step repeats
-  /// it in context). Public for tests; reads its own args.
+  /// The `--build --baseline` refusal: what is refused, why in the
+  /// operator's terms, and what to do instead. The run ends on it
+  /// before any build or network work, so this text is all the
+  /// operator gets.
+  static const baselineUnsupportedMessage =
+      '--baseline is not supported in this version: a patch built as a '
+      'diff against a baseline file cannot be applied by installed apps. '
+      'Nothing was built or uploaded. Remove --baseline and run the '
+      'command again to build and upload the full patch.';
+
+  /// The advisory for `--baseline` without `--build`, where nothing
+  /// reads the option and the `--patch-file` upload goes ahead as it
+  /// is.
+  static const baselineIgnoredWarning =
+      '--baseline is not supported in this version; ignoring it. The '
+      'patch file is uploaded unchanged.';
+
+  /// The pre-build `--baseline` check: (warning, error).
+  ///
+  /// `--baseline` is not supported in this version. Under `--build`
+  /// ANY value is refused — an existing file, a missing one, a blank
+  /// — and deliberately without a stat: a verdict that depended on
+  /// the file existing now could differ from one taken minutes later,
+  /// at the end of the build. Nothing else in this command reads the
+  /// option, so what gets packaged is always the payload the build
+  /// produced and the format check passed.
+  ///
+  /// Without `--build` the option was already read by nothing; that
+  /// stays a warning, not an exit, because the upload it accompanies
+  /// is the unchanged `--patch-file`. Present-but-blank stays an
+  /// ERROR there, like every other boundary read (an unset CI
+  /// variable). Public for tests; reads its own args.
   (String?, String?) baselineArgCheck() {
     final baselineArg = argResults?['baseline'] as String?;
     if (baselineArg == null) return (null, null);
+    final shouldBuild = argResults?['build'] as bool? ?? false;
+    if (shouldBuild) return (null, baselineUnsupportedMessage);
     if (baselineArg.trim().isEmpty) {
       return (
         null,
-        'Empty --baseline value (an unset CI variable?). Pass a baseline '
-            'path, or drop the flag to upload a full snapshot.',
+        'Empty --baseline value (an unset CI variable?). --baseline is '
+            'not supported in this version: remove it from the command.',
       );
     }
-    final shouldBuild = argResults?['build'] as bool? ?? false;
-    if (!shouldBuild) {
-      return (
-        '--baseline is only used together with --build; ignoring it.',
-        null,
-      );
-    }
-    if (!File(baselineArg).existsSync()) {
-      return (
-        'Baseline not found at $baselineArg — the patch will upload '
-            'as a full snapshot, not a diff.',
-        null,
-      );
-    }
-    return (null, null);
+    return (baselineIgnoredWarning, null);
   }
 
   /// The missing-patch-file error. Under `--build` it names the path
@@ -825,7 +839,8 @@ class CodePushPatchSubCommand extends Command<int> {
 
     // If --build, use flutter build to compile, then extract the snapshot.
     final shouldBuild = argResults?['build'] as bool? ?? false;
-    final buildService = CodePushBuildService(logger: _logger);
+    final buildService =
+        _injectedBuildService ?? CodePushBuildService(logger: _logger);
     String? generatedIosTargetPath;
     String? builtPlatform;
     CodePushClient? client;
@@ -1198,38 +1213,10 @@ class CodePushPatchSubCommand extends Command<int> {
           return ExitCode.software.code;
         }
 
-        // If baseline is provided, compute a binary diff via the build tool
-        // instead of uploading the full snapshot.
-        Uint8List payloadData;
-        final baselinePath = argResults?['baseline'] as String?;
-        if (baselinePath != null && File(baselinePath).existsSync()) {
-          final diffProgress = _logger.progress('Computing binary diff');
-          final baseline = File(baselinePath).readAsBytesSync();
-          final diff = await buildService.diffBytes(
-            baseline: Uint8List.fromList(baseline),
-            updated: Uint8List.fromList(snapshotData),
-            artifactManager: artifactManager,
-          );
-          if (diff == null) {
-            diffProgress.fail('Binary diff failed');
-            return ExitCode.software.code;
-          }
-          payloadData = diff;
-          final savings = snapshotData.length - payloadData.length;
-          diffProgress.complete(
-            'Diff: ${payloadData.length} bytes '
-            '(saved ${savings > 0 ? savings : 0} bytes)',
-          );
-        } else {
-          payloadData = Uint8List.fromList(snapshotData);
-          // Blank was rejected by baselineArgCheck; only null means
-          // no flag here.
-          if (baselinePath != null) {
-            _logger.warn(
-              'Baseline not found at $baselinePath, using full snapshot.',
-            );
-          }
-        }
+        // What is packaged is exactly the payload that passed the
+        // check above. `--baseline` (a diff in its place) is refused
+        // up front by baselineArgCheck and read by nothing here.
+        final payloadData = Uint8List.fromList(snapshotData);
 
         final packageProgress = _logger.progress('Packaging patch');
         final packaged = await buildService.packagePayload(
