@@ -36,10 +36,10 @@ class CodePushPatchSubCommand extends Command<int> {
         help: 'Additional --dart-define values to forward to flutter build '
             'when --build is used. Repeat for multiple values.',
       )
-      // Not supported in this version: [baselineArgCheck] refuses it
-      // under --build. It stays parseable — and hidden from --help —
-      // so a script that still passes it gets that explanation
-      // rather than "Could not find an option named".
+      // Not supported in this version: [baselineArgError] refuses any
+      // use of it. It stays parseable — and hidden from --help — so a
+      // script that still passes it gets that explanation rather than
+      // "Could not find an option named".
       ..addOption('baseline', hide: true)
       ..addOption(
         'signing-key',
@@ -419,12 +419,11 @@ class CodePushPatchSubCommand extends Command<int> {
   }
 
   /// iOS build-only flags passed without --build are read by
-  /// nothing — the quiet misreading baselineArgCheck already warns
-  /// for; the same rule for its four siblings, in one line (the new
-  /// early entry-file validation is gated on the build path, so
-  /// without this the identical typo is loud under --build and
-  /// silent without it). Returns the warning or null. Public for
-  /// tests; reads its own args.
+  /// nothing — a quiet misreading worth a warning, in one line for
+  /// all four (the new early entry-file validation is gated on the
+  /// build path, so without this the identical typo is loud under
+  /// --build and silent without it). Returns the warning or null.
+  /// Public for tests; reads its own args.
   String? buildOnlyFlagsWarning({String? resolvedPlatform}) {
     final shouldBuild = argResults?['build'] as bool? ?? false;
     // ONE list for the "iOS only." flags, consumed by both axes — a
@@ -706,52 +705,35 @@ class CodePushPatchSubCommand extends Command<int> {
     return 'Rollout percentage must be an integer between 1 and 100.';
   }
 
-  /// The `--build --baseline` refusal: what is refused, why in the
-  /// operator's terms, and what to do instead. The run ends on it
-  /// before any build or network work, so this text is all the
-  /// operator gets.
+  /// The `--baseline` refusal. ONE text for every way the option can
+  /// arrive — with or without `--build`, whatever its value — so it
+  /// says only what holds in all of them: what the option asks for,
+  /// that no work was done, and the one remedy.
   static const baselineUnsupportedMessage =
-      '--baseline is not supported in this version: a patch built as a '
-      'diff against a baseline file cannot be applied by installed apps. '
-      'Nothing was built or uploaded. Remove --baseline and run the '
-      'command again to build and upload the full patch.';
+      '--baseline is not supported in this version: it asks for a patch '
+      'made as a diff against a baseline file, and installed apps cannot '
+      'apply such a patch. The command stopped before doing any work. '
+      'Run it again without --baseline.';
 
-  /// The advisory for `--baseline` without `--build`, where nothing
-  /// reads the option and the `--patch-file` upload goes ahead as it
-  /// is.
-  static const baselineIgnoredWarning =
-      '--baseline is not supported in this version; ignoring it. The '
-      'patch file is uploaded unchanged.';
-
-  /// The pre-build `--baseline` check: (warning, error).
+  /// The `--baseline` check: the refusal, or null when the option is
+  /// absent.
   ///
-  /// `--baseline` is not supported in this version. Under `--build`
-  /// ANY value is refused — an existing file, a missing one, a blank
-  /// — and deliberately without a stat: a verdict that depended on
-  /// the file existing now could differ from one taken minutes later,
-  /// at the end of the build. Nothing else in this command reads the
-  /// option, so what gets packaged is always the payload the build
-  /// produced and the format check passed.
+  /// PRESENCE alone decides — not the value, not a stat of the file
+  /// it names, not `--build`. Each narrower rule left a way through.
+  /// A verdict that depended on the file existing could differ
+  /// between the start of the command and the end of a build. One
+  /// that depended on `--build` missed `--baseline $UNSET --build`:
+  /// an unset, unquoted variable makes the parser take `--build` as
+  /// the option's VALUE — no build, and a patch file left by an
+  /// earlier run goes up in its place.
   ///
-  /// Without `--build` the option was already read by nothing; that
-  /// stays a warning, not an exit, because the upload it accompanies
-  /// is the unchanged `--patch-file`. Present-but-blank stays an
-  /// ERROR there, like every other boundary read (an unset CI
-  /// variable). Public for tests; reads its own args.
-  (String?, String?) baselineArgCheck() {
-    final baselineArg = argResults?['baseline'] as String?;
-    if (baselineArg == null) return (null, null);
-    final shouldBuild = argResults?['build'] as bool? ?? false;
-    if (shouldBuild) return (null, baselineUnsupportedMessage);
-    if (baselineArg.trim().isEmpty) {
-      return (
-        null,
-        'Empty --baseline value (an unset CI variable?). --baseline is '
-            'not supported in this version: remove it from the command.',
-      );
-    }
-    return (baselineIgnoredWarning, null);
-  }
+  /// [run] asks this before anything else, the login check included:
+  /// a refusal that surfaced only after the operator had logged in or
+  /// set up signing keys would have cost that setup for nothing.
+  /// Nothing else in this command reads the option. Public for tests;
+  /// reads its own args.
+  String? baselineArgError() =>
+      argResults?['baseline'] == null ? null : baselineUnsupportedMessage;
 
   /// The missing-patch-file error. Under `--build` it names the path
   /// the build writes ([kPatchOutputPath]) and that `--patch-file`
@@ -818,6 +800,15 @@ class CodePushPatchSubCommand extends Command<int> {
 
   @override
   Future<int> run() async {
+    // Ahead of everything, the login check included: `--baseline` is
+    // refused on the parsed arguments alone, so no setup — a login, a
+    // signing key — is spent on a command that could only end here.
+    final baselineError = baselineArgError();
+    if (baselineError != null) {
+      _logger.err(baselineError);
+      return ExitCode.usage.code;
+    }
+
     final token = await CodePushClient.getStoredToken();
     if (token == null || token.isEmpty) {
       _logger.err('Not logged in. Run "fcp codepush login" first.');
@@ -910,11 +901,6 @@ class CodePushPatchSubCommand extends Command<int> {
             ? ExitCode.usage.code
             : ExitCode.software.code;
       }
-      final (baselineWarning, baselineError) = baselineArgCheck();
-      if (baselineError != null) {
-        _logger.err(baselineError);
-        return ExitCode.usage.code;
-      }
       if (builtPlatform == 'ios') {
         final entryError = patchEntryFileArgError();
         if (entryError != null) {
@@ -924,9 +910,6 @@ class CodePushPatchSubCommand extends Command<int> {
       }
       if (patchCheck.warning != null) {
         _logger.warn(patchCheck.warning!);
-      }
-      if (baselineWarning != null) {
-        _logger.warn(baselineWarning);
       }
       final buildOnlyWarning =
           buildOnlyFlagsWarning(resolvedPlatform: builtPlatform);
@@ -1215,7 +1198,7 @@ class CodePushPatchSubCommand extends Command<int> {
 
         // What is packaged is exactly the payload that passed the
         // check above. `--baseline` (a diff in its place) is refused
-        // up front by baselineArgCheck and read by nothing here.
+        // at the top of run() and read by nothing here.
         final payloadData = Uint8List.fromList(snapshotData);
 
         final packageProgress = _logger.progress('Packaging patch');

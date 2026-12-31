@@ -33,12 +33,13 @@ class _ParsedArgsPatchCommand extends CodePushPatchSubCommand {
 }
 
 /// One request the stub server received.
-typedef _Seen = ({String method, String path, List<int> body});
+typedef _Seen = ({String method, String path});
 
 void main() {
   final tempHome = TempHome();
   late Directory scratch;
   late File baseline;
+  late File patch;
   late _MockLogger logger;
   late _MockBuildService buildService;
   late HttpServer server;
@@ -50,22 +51,20 @@ void main() {
   });
 
   setUp(() async {
+    // A fresh home: NOT logged in and no signing key, until a test
+    // says otherwise.
     tempHome.setUp();
-    await CodePushClient.storeToken('test-token');
 
     // Every request `run()` can make goes to this loopback server, never
     // to a real one: the saved server URL lives in the temp home. It
-    // records what it is asked, which is how "nothing was uploaded" is
+    // records what it is asked, which is how "nothing was sent" is
     // observed rather than assumed.
     seen = [];
     serverStatus = HttpStatus.unauthorized;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
-      final body = await request.fold<List<int>>(
-        <int>[],
-        (all, chunk) => all..addAll(chunk),
-      );
-      seen.add((method: request.method, path: request.uri.path, body: body));
+      await request.drain<void>();
+      seen.add((method: request.method, path: request.uri.path));
       request.response
         ..statusCode = serverStatus
         ..headers.contentType = ContentType.json
@@ -76,6 +75,7 @@ void main() {
 
     scratch = Directory.systemTemp.createTempSync('patch_run_');
     baseline = File('${scratch.path}/baseline.bin')..writeAsBytesSync([1, 2]);
+    patch = File('${scratch.path}/update.bin')..writeAsBytesSync([3, 4, 5]);
     addTearDown(() async {
       await server.close(force: true);
       scratch.deleteSync(recursive: true);
@@ -104,13 +104,29 @@ void main() {
     return command.run();
   }
 
+  Future<void> logIn() => CodePushClient.storeToken('test-token');
+
   List<String> requests() => [for (final r in seen) '${r.method} ${r.path}'];
 
-  // `--unsigned`: the temp home holds no signing key, and the signing
-  // precondition runs before the `--baseline` check.
-  const buildArgs = ['--release-id', 'rel-1', '--build', '--unsigned'];
+  /// The refusal, and nothing else: one error, no advisory, no build
+  /// step, no request.
+  void expectRefused(int exitCode) {
+    expect(exitCode, ExitCode.usage.code);
+    verify(
+      () => logger.err(CodePushPatchSubCommand.baselineUnsupportedMessage),
+    ).called(1);
+    verifyNever(() => logger.err(any()));
+    verifyNever(() => logger.warn(any()));
+    verifyNever(() => logger.progress(any()));
+    verifyZeroInteractions(buildService);
+    expect(requests(), isEmpty);
+  }
 
-  group('--build --baseline', () {
+  // No login, no signing key, no `--unsigned`: a command line that
+  // every other precondition would stop. The controls below show which.
+  const buildArgs = ['--release-id', 'rel-1', '--build'];
+
+  group('--baseline is refused before anything else', () {
     final spellings = <String, List<String> Function(String path)>{
       'a separate value': (path) => ['--baseline', path],
       'the = form': (path) => ['--baseline=$path'],
@@ -122,55 +138,112 @@ void main() {
 
     for (final platform in ['apk', 'ios']) {
       for (final spelling in spellings.entries) {
-        test(
-            '$platform, ${spelling.key}: refused before any build step or '
-            'request', () async {
-          final exitCode = await runPatch([
-            ...buildArgs,
-            '--platform',
-            platform,
-            ...spelling.value(baseline.path),
-          ]);
-
-          expect(exitCode, ExitCode.usage.code);
-          verify(
-            () => logger.err(
-              CodePushPatchSubCommand.baselineUnsupportedMessage,
-            ),
-          ).called(1);
-          // Nothing was built …
-          verifyZeroInteractions(buildService);
-          verifyNever(() => logger.progress(any()));
-          // … and nothing was sent: not the upload, and not the login
-          // or release lookups that precede a build either.
-          expect(requests(), isEmpty);
+        test('--build, $platform, ${spelling.key}', () async {
+          expectRefused(
+            await runPatch([
+              ...buildArgs,
+              '--platform',
+              platform,
+              ...spelling.value(baseline.path),
+            ]),
+          );
         });
       }
     }
 
-    test('the option ahead of --build is refused the same way', () async {
-      final exitCode = await runPatch([
-        '--baseline',
-        baseline.path,
-        ...buildArgs,
-        '--platform',
-        'apk',
-      ]);
-
-      expect(exitCode, ExitCode.usage.code);
-      verify(
-        () => logger.err(CodePushPatchSubCommand.baselineUnsupportedMessage),
-      ).called(1);
-      verifyZeroInteractions(buildService);
-      expect(requests(), isEmpty);
+    test('--build, with the option ahead of it', () async {
+      expectRefused(
+        await runPatch(['--baseline', baseline.path, ...buildArgs]),
+      );
     });
 
     test(
-        'control: without --baseline the same command goes on to the '
-        'server and into the build', () async {
-      // What makes the "nothing ran" assertions above able to fail: this
-      // harness does see the requests and the build-service calls of a
-      // run that is not refused.
+        r'`--baseline $UNSET --build`: an unset, unquoted variable hands '
+        '--build to the option as its value', () async {
+      // The parser reads this as "no build". Without the refusal the
+      // run goes on to look for a patch file left by an earlier build
+      // and uploads that.
+      expectRefused(
+        await runPatch(['--release-id', 'rel-1', '--baseline', '--build']),
+      );
+    });
+
+    test('--patch-file x --baseline y, without --build', () async {
+      expectRefused(
+        await runPatch([
+          '--release-id',
+          'rel-1',
+          '--patch-file',
+          patch.path,
+          '--baseline',
+          baseline.path,
+        ]),
+      );
+    });
+
+    test('--baseline y on its own', () async {
+      expectRefused(await runPatch(['--baseline', baseline.path]));
+    });
+
+    test('an empty value without --build', () async {
+      expectRefused(
+        await runPatch([
+          '--release-id',
+          'rel-1',
+          '--patch-file',
+          patch.path,
+          '--baseline',
+          '',
+        ]),
+      );
+    });
+
+    test('logged in and allowed to upload unsigned: refused all the same',
+        () async {
+      await logIn();
+      expectRefused(
+        await runPatch([
+          ...buildArgs,
+          '--unsigned',
+          '--platform',
+          'apk',
+          '--baseline',
+          baseline.path,
+        ]),
+      );
+    });
+  });
+
+  // What makes the assertions above able to fail: without `--baseline`
+  // the same command lines DO end at the checks the refusal is said to
+  // come ahead of, and this harness DOES see the requests and the
+  // build-service calls of a run that is not refused.
+  group('controls, without --baseline', () {
+    test('not logged in: the login check answers', () async {
+      final exitCode = await runPatch([...buildArgs, '--platform', 'apk']);
+
+      expect(exitCode, ExitCode.software.code);
+      verify(
+        () => logger.err(any(that: contains('Not logged in'))),
+      ).called(1);
+      expect(requests(), isEmpty);
+    });
+
+    test('logged in, no signing key: the signing precondition answers',
+        () async {
+      await logIn();
+
+      final exitCode = await runPatch([...buildArgs, '--platform', 'apk']);
+
+      expect(exitCode, ExitCode.software.code);
+      verify(
+        () => logger.err(CodePushPatchSubCommand.missingSigningKeyMessage),
+      ).called(1);
+      expect(requests(), isEmpty);
+    });
+
+    test('--build goes on to the server and into the build', () async {
+      await logIn();
       serverStatus = HttpStatus.ok;
       when(
         () => buildService.resolveFlutterVersion(
@@ -180,16 +253,18 @@ void main() {
         ),
       ).thenAnswer((_) async => null);
 
-      final exitCode = await runPatch([...buildArgs, '--platform', 'apk']);
+      final exitCode = await runPatch([
+        ...buildArgs,
+        '--unsigned',
+        '--platform',
+        'apk',
+      ]);
 
       // Ends at the first build step, which the stub declines.
       expect(exitCode, ExitCode.usage.code);
       verify(
         () => logger.err(any(that: contains('Could not resolve Flutter SDK'))),
       ).called(1);
-      verifyNever(
-        () => logger.err(CodePushPatchSubCommand.baselineUnsupportedMessage),
-      );
       expect(
         requests(),
         ['GET /api/v1/account', 'GET /api/v1/releases'],
@@ -202,65 +277,21 @@ void main() {
         ),
       ).called(1);
     });
-  });
 
-  group('--baseline without --build', () {
-    late File patch;
-    final patchBytes = List<int>.generate(64, (i) => i);
+    test('--patch-file goes on to the upload', () async {
+      await logIn();
 
-    setUp(() {
-      patch = File('${scratch.path}/update.bin')..writeAsBytesSync(patchBytes);
-    });
-
-    test(
-        'is ignored with an advisory, and the patch file is uploaded '
-        'unchanged', () async {
       final exitCode = await runPatch([
         '--release-id',
         'rel-1',
         '--unsigned',
         '--patch-file',
         patch.path,
-        '--baseline',
-        baseline.path,
       ]);
 
-      verify(
-        () => logger.warn(CodePushPatchSubCommand.baselineIgnoredWarning),
-      ).called(1);
-      verifyNever(
-        () => logger.err(CodePushPatchSubCommand.baselineUnsupportedMessage),
-      );
-      // The run went ahead to the upload; the stub server's 401 is how
-      // it ends.
+      // The stub server's 401 on the upload is how this run ends.
       expect(exitCode, ExitCode.software.code);
-      final uploads = [
-        for (final r in seen)
-          if (r.method == 'POST' && r.path == '/api/v1/patches') r,
-      ];
-      expect(uploads, hasLength(1));
-      expect(gzip.decode(uploads.single.body), patchBytes);
-      // No build service work: no diff, no rebuild, no re-packaging.
-      verifyZeroInteractions(buildService);
-    });
-
-    test('an empty value is still rejected, before any request', () async {
-      final exitCode = await runPatch([
-        '--release-id',
-        'rel-1',
-        '--unsigned',
-        '--patch-file',
-        patch.path,
-        '--baseline',
-        '',
-      ]);
-
-      expect(exitCode, ExitCode.usage.code);
-      verify(
-        () => logger.err(any(that: contains('Empty --baseline'))),
-      ).called(1);
-      verifyZeroInteractions(buildService);
-      expect(requests(), isEmpty);
+      expect(requests(), contains('POST /api/v1/patches'));
     });
   });
 }

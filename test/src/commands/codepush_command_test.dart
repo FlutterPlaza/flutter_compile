@@ -159,7 +159,7 @@ void main() {
           patch.argParser.parse(['--baseline', 'x'])['baseline'],
           'x',
         );
-        // Not advertised: the command refuses it under --build.
+        // Not advertised: the command refuses any use of it.
         expect(patch.argParser.options['baseline']!.hide, isTrue);
         expect(patch.argParser.usage, isNot(contains('--baseline')));
         // The check above is not vacuous: a visible option does show.
