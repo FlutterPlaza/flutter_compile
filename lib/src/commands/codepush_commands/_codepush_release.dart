@@ -7,6 +7,7 @@ import 'package:flutter_compile/src/shared/codepush_archive_service.dart';
 import 'package:flutter_compile/src/shared/codepush_artifact_manager.dart';
 import 'package:flutter_compile/src/shared/codepush_build_service.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:flutter_compile/src/shared/exception.dart';
 import 'package:flutter_compile/src/shared/interface_freeze_constants.dart'
     as freeze_files;
@@ -2027,7 +2028,21 @@ class CodePushReleaseSubCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
-      progress.fail('Failed: $e');
+      // No answer is not "not created": the upload may have arrived,
+      // and the server accepts a second release for the same version.
+      progress.fail(
+        connectionFailureMessage(
+              e,
+              serverUrl,
+              ifSent: IfSent.mayHave(
+                'the release may have been created',
+                check: 'Run "fcp codepush status --app-id $appId" to see '
+                    "the app's releases before you run this command "
+                    'again: a second run would create a second release.',
+              ),
+            ) ??
+            'Failed: $e',
+      );
       return ExitCode.software.code;
     } finally {
       client.close();

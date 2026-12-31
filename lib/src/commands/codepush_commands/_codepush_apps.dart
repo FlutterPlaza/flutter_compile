@@ -1,8 +1,9 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
+import 'package:flutter_compile/src/shared/codepush_server_url.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushAppsSubCommand extends Command<int> {
@@ -49,15 +50,16 @@ class _AppsListCommand extends Command<int> {
     final serverUrl = await CodePushClient.getServerUrl();
     final progress = _logger.progress('Fetching apps');
 
-    final httpClient = HttpClient();
+    final httpClient = CodePushClient.newHttpClient();
     try {
-      final uri = Uri.parse('$serverUrl/api/v1/apps');
-      final request = await httpClient.getUrl(uri);
+      final uri = serverEndpoint(serverUrl, '/api/v1/apps');
+      final request = await whileConnecting(() => httpClient.getUrl(uri));
       request.headers.set('Authorization', 'Bearer $token');
       request.headers.set('Accept', 'application/json');
 
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      final response = await onceSent(request.close);
+      final body =
+          await onceSent(() => response.transform(utf8.decoder).join());
       final data = json.decode(body) as Map<String, dynamic>;
 
       if (response.statusCode == 401) {
@@ -88,7 +90,10 @@ class _AppsListCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
-      progress.fail('Failed: $e');
+      progress.fail(
+        connectionFailureMessage(e, serverUrl, ifSent: IfSent.readOnly) ??
+            'Failed: $e',
+      );
       return ExitCode.software.code;
     } finally {
       httpClient.close();
@@ -129,10 +134,10 @@ class _AppsCreateCommand extends Command<int> {
     final serverUrl = await CodePushClient.getServerUrl();
     final progress = _logger.progress('Creating app "$appName"');
 
-    final httpClient = HttpClient();
+    final httpClient = CodePushClient.newHttpClient();
     try {
-      final uri = Uri.parse('$serverUrl/api/v1/apps');
-      final request = await httpClient.postUrl(uri);
+      final uri = serverEndpoint(serverUrl, '/api/v1/apps');
+      final request = await whileConnecting(() => httpClient.postUrl(uri));
       request.headers.set('Authorization', 'Bearer $token');
       request.headers.set('Content-Type', 'application/json');
       request.write(json.encode({
@@ -140,8 +145,9 @@ class _AppsCreateCommand extends Command<int> {
         if (platform != null) 'platform': platform,
       }));
 
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      final response = await onceSent(request.close);
+      final body =
+          await onceSent(() => response.transform(utf8.decoder).join());
       final data = json.decode(body) as Map<String, dynamic>;
 
       if (response.statusCode == 403) {
@@ -164,7 +170,18 @@ class _AppsCreateCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
-      progress.fail('Failed: $e');
+      progress.fail(
+        connectionFailureMessage(
+              e,
+              serverUrl,
+              ifSent: const IfSent.mayHave(
+                'the app may have been created',
+                check: 'Run "fcp codepush apps list" to see whether it is '
+                    'there before you run this command again.',
+              ),
+            ) ??
+            'Failed: $e',
+      );
       return ExitCode.software.code;
     } finally {
       httpClient.close();

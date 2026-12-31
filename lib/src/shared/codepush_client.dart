@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
+import 'package:flutter_compile/src/shared/codepush_server_url.dart';
 import 'package:flutter_compile/src/shared/constants.dart';
 import 'package:flutter_compile/src/shared/functions.dart';
 
@@ -75,20 +77,26 @@ class SigningKeyMigration {
 class CodePushClient {
   CodePushClient({String? serverUrl, String? pinnedCertificatePath})
       : _serverUrl = serverUrl ?? Constants.codePushDefaultServer,
-        _http = _createHttpClient(pinnedCertificatePath);
+        _http = newHttpClient(pinnedCertificatePath: pinnedCertificatePath);
 
   final String _serverUrl;
   final HttpClient _http;
 
-  /// Creates an [HttpClient] with optional certificate pinning.
-  static HttpClient _createHttpClient(String? pinnedCertificatePath) {
-    // One connect deadline for EVERY call site: without it a stalled
-    // connect can hang the 'Uploading patch' spinner forever AFTER
-    // the whole build/sign pipeline (readTargetRelease's explicit
-    // timeout becomes a backstop rather than the only deadline).
-    // Connect-only, so a slow-but-progressing large upload is never
-    // cut off.
-    const connectDeadline = Duration(seconds: 30);
+  /// How long a connection to the server may take to open.
+  ///
+  /// One connect deadline for EVERY call site: without it a stalled
+  /// connect can hang the 'Uploading patch' spinner forever AFTER
+  /// the whole build/sign pipeline (readTargetRelease's explicit
+  /// timeout becomes a backstop rather than the only deadline).
+  /// Connect-only, so a slow-but-progressing large upload is never
+  /// cut off.
+  static const Duration connectDeadline = Duration(seconds: 30);
+
+  /// Creates the [HttpClient] for requests to the code push server,
+  /// with [connectDeadline] set and optional certificate pinning. Every
+  /// command that talks to the server builds its client here, so none
+  /// can wait for a connection without a limit.
+  static HttpClient newHttpClient({String? pinnedCertificatePath}) {
     if (pinnedCertificatePath == null) {
       return HttpClient()..connectionTimeout = connectDeadline;
     }
@@ -125,7 +133,16 @@ class CodePushClient {
     return F.readValueForKeyFromRcConfig(rcFile, Constants.codePushTokenKey);
   }
 
-  /// Read the stored server URL from ~/.flutter_compilerc (or use default).
+  /// The server the commands talk to: the one saved in
+  /// ~/.flutter_compilerc (`codepush_server`, written by a successful
+  /// login or by `fcp config set codepush_server <url>`), else
+  /// [Constants.codePushDefaultServer]. A blank saved value reads as
+  /// not set. `login` and `register` put their `--server` option ahead
+  /// of both.
+  ///
+  /// The saved value comes back in the form the commands use (see
+  /// [checkServerUrl]): one saved with a trailing slash must not send
+  /// requests to `//api/…`.
   static Future<String> getServerUrl() async {
     final home = F.homeDir();
     final rcFile = File('$home/.flutter_compilerc');
@@ -133,7 +150,9 @@ class CodePushClient {
       rcFile,
       Constants.codePushServerKey,
     );
-    return url ?? Constants.codePushDefaultServer;
+    return url == null
+        ? Constants.codePushDefaultServer
+        : normalizeServerUrl(url);
   }
 
   /// The config file name, shared by the machine-wide copy in `$HOME`
@@ -233,11 +252,16 @@ class CodePushClient {
     await F.writeKeyValueToRcConfig(rcFile, Constants.codePushTokenKey, token);
   }
 
-  /// Store server URL in ~/.flutter_compilerc.
+  /// Store server URL in ~/.flutter_compilerc, in the form the commands
+  /// use (see [checkServerUrl]).
   static Future<void> storeServerUrl(String url) async {
     final home = F.homeDir();
     final rcFile = File('$home/.flutter_compilerc');
-    await F.writeKeyValueToRcConfig(rcFile, Constants.codePushServerKey, url);
+    await F.writeKeyValueToRcConfig(
+      rcFile,
+      Constants.codePushServerKey,
+      normalizeServerUrl(url),
+    );
   }
 
   /// Store the app ID for the current project, returning the path
@@ -915,14 +939,13 @@ class CodePushClient {
     String path, {
     String? token,
   }) async {
-    final uri = Uri.parse('$_serverUrl$path');
-    final request = await _http.getUrl(uri);
+    final uri = serverEndpoint(_serverUrl, path);
+    final request = await whileConnecting(() => _http.getUrl(uri));
     if (token != null) {
       request.headers.set('Authorization', 'Bearer $token');
     }
     request.headers.set('Accept', 'application/json');
-    final response = await request.close();
-    return _parseResponse(response);
+    return _sendAndParse(request);
   }
 
   Future<Map<String, dynamic>> _post(
@@ -930,8 +953,8 @@ class CodePushClient {
     String? token,
     Map<String, dynamic>? body,
   }) async {
-    final uri = Uri.parse('$_serverUrl$path');
-    final request = await _http.postUrl(uri);
+    final uri = serverEndpoint(_serverUrl, path);
+    final request = await whileConnecting(() => _http.postUrl(uri));
     if (token != null) {
       request.headers.set('Authorization', 'Bearer $token');
     }
@@ -940,8 +963,7 @@ class CodePushClient {
     if (body != null) {
       request.write(json.encode(body));
     }
-    final response = await request.close();
-    return _parseResponse(response);
+    return _sendAndParse(request);
   }
 
   Future<Map<String, dynamic>> _patch(
@@ -949,8 +971,8 @@ class CodePushClient {
     String? token,
     Map<String, dynamic>? body,
   }) async {
-    final uri = Uri.parse('$_serverUrl$path');
-    final request = await _http.openUrl('PATCH', uri);
+    final uri = serverEndpoint(_serverUrl, path);
+    final request = await whileConnecting(() => _http.openUrl('PATCH', uri));
     if (token != null) {
       request.headers.set('Authorization', 'Bearer $token');
     }
@@ -959,8 +981,7 @@ class CodePushClient {
     if (body != null) {
       request.write(json.encode(body));
     }
-    final response = await request.close();
-    return _parseResponse(response);
+    return _sendAndParse(request);
   }
 
   /// POST a binary body (no base64, no JSON envelope) with query
@@ -979,8 +1000,8 @@ class CodePushClient {
     final qs = (queryParams == null || queryParams.isEmpty)
         ? ''
         : '?${queryParams.entries.map((e) => '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}').join('&')}';
-    final uri = Uri.parse('$_serverUrl$path$qs');
-    final request = await _http.postUrl(uri);
+    final uri = serverEndpoint(_serverUrl, '$path$qs');
+    final request = await whileConnecting(() => _http.postUrl(uri));
     if (token != null) {
       request.headers.set('Authorization', 'Bearer $token');
     }
@@ -990,9 +1011,15 @@ class CodePushClient {
     final gzipped = gzip.encode(bytes);
     request.headers.contentLength = gzipped.length;
     request.add(gzipped);
-    final response = await request.close();
-    return _parseResponse(response);
+    return _sendAndParse(request);
   }
+
+  /// Sends [request] and reads the answer. The connection is open by
+  /// now, so the server may have received the request before anything
+  /// that fails from here on (see [RequestStage.sent]) — which decides
+  /// whether the user is told to try again or to check first.
+  Future<Map<String, dynamic>> _sendAndParse(HttpClientRequest request) =>
+      onceSent(() async => _parseResponse(await request.close()));
 
   Future<Map<String, dynamic>> _parseResponse(
       HttpClientResponse response) async {

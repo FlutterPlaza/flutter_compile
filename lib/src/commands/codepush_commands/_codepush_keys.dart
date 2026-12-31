@@ -4,6 +4,8 @@ import 'package:args/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_build_service.dart';
 import 'package:flutter_compile/src/shared/functions.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
+import 'package:flutter_compile/src/shared/codepush_server_url.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 /// What `keys generate` says when a keypair already exists at
@@ -258,7 +260,7 @@ class _KeysRegisterCommand extends Command<int> {
     final serverUrl = await CodePushClient.getServerUrl();
     final client = CodePushClient(serverUrl: serverUrl);
     final progress = _logger.progress(
-      'Registering public key with $serverUrl',
+      'Registering public key with ${displayServerUrl(serverUrl)}',
     );
 
     try {
@@ -301,7 +303,21 @@ class _KeysRegisterCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
-      progress.fail('Failed: $e');
+      progress.fail(
+        connectionFailureMessage(
+              e,
+              serverUrl,
+              // No command shows whether a key is registered, so there
+              // is nothing to send the user to check. Registering sets
+              // the app's key to the one given, so a second run with
+              // the same key changes nothing.
+              ifSent: const IfSent.harmless(
+                'The key may already be registered, and registering the '
+                'same key again changes nothing.',
+              ),
+            ) ??
+            'Failed: $e',
+      );
       return ExitCode.software.code;
     } finally {
       client.close();

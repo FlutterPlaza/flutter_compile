@@ -1,5 +1,7 @@
 import 'package:args/command_runner.dart';
+import 'package:flutter_compile/src/commands/codepush_commands/_codepush_shared_args.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushRollbackSubCommand extends Command<int> {
@@ -64,7 +66,19 @@ class CodePushRollbackSubCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
-      progress.fail('Failed: $e');
+      final status = await statusCommandAdvice();
+      progress.fail(
+        connectionFailureMessage(
+              e,
+              serverUrl,
+              ifSent: IfSent.mayHave(
+                'the patch may have been deactivated',
+                check: 'Run "$status" to see whether patch $patchId is '
+                    'still active before you run this command again.',
+              ),
+            ) ??
+            'Failed: $e',
+      );
       return ExitCode.software.code;
     } finally {
       client.close();

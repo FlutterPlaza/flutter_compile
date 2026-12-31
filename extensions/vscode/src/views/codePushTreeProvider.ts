@@ -22,7 +22,8 @@ interface ReleaseEntry {
   id: string;
   version: string;
   created_at: string;
-  patch_count?: number;
+  /** null: the CLI could not read this release's patches. */
+  patch_count?: number | null;
 }
 
 interface StatusResponse {
@@ -31,7 +32,10 @@ interface StatusResponse {
   app_id?: string;
   app_name?: string;
   releases?: ReleaseEntry[];
-  total_patches?: number;
+  /** null: the patches of at least one release could not be read. */
+  total_patches?: number | null;
+  /** Why, when the CLI could not read everything it lists. */
+  error?: string;
 }
 
 export class CodePushTreeProvider
@@ -148,17 +152,22 @@ export class CodePushTreeProvider
       )
     );
 
-    // Patches summary row under the App node.
-    const totalPatches = status.total_patches ?? 0;
+    // Patches summary row under the App node. A null total is not 0:
+    // the CLI could not read the patches of every release.
     const releaseCount = status.releases?.length ?? 0;
-    items.push(
-      new CodePushTreeItem(
-        `$(diff) Patches`,
-        vscode.TreeItemCollapsibleState.None,
-        "patches-summary",
-        `${totalPatches} across ${releaseCount} release${releaseCount === 1 ? "" : "s"}`
-      )
+    const releaseWord = `release${releaseCount === 1 ? "" : "s"}`;
+    const patchesSummary = new CodePushTreeItem(
+      `$(diff) Patches`,
+      vscode.TreeItemCollapsibleState.None,
+      "patches-summary",
+      status.total_patches === null
+        ? `count unknown, ${releaseCount} ${releaseWord}`
+        : `${status.total_patches ?? 0} across ${releaseCount} ${releaseWord}`
     );
+    if (status.total_patches === null && status.error) {
+      patchesSummary.tooltip = status.error;
+    }
+    items.push(patchesSummary);
 
     // Releases header
     items.push(
@@ -292,12 +301,17 @@ export class CodePushTreeProvider
 
     return releases.map((r) => {
       const date = new Date(r.created_at).toLocaleDateString();
+      // null: the CLI could not read this release's patches. That is
+      // not 0, and the row stays expandable: opening it asks again.
+      const unread = r.patch_count === null;
       const patchCount = r.patch_count ?? 0;
       const label = `v${r.version}`;
-      const desc = `${date} — ${patchCount} patch${patchCount !== 1 ? "es" : ""}`;
+      const desc = unread
+        ? `${date} — patches could not be read`
+        : `${date} — ${patchCount} patch${patchCount !== 1 ? "es" : ""}`;
       const item = new CodePushTreeItem(
         label,
-        patchCount > 0
+        unread || patchCount > 0
           ? vscode.TreeItemCollapsibleState.Collapsed
           : vscode.TreeItemCollapsibleState.None,
         "release",

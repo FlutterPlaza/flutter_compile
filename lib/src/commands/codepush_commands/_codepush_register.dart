@@ -1,5 +1,5 @@
 import 'package:args/command_runner.dart';
-import 'package:flutter_compile/src/shared/constants.dart';
+import 'package:flutter_compile/src/commands/codepush_commands/_codepush_shared_args.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 import '_codepush_login.dart';
@@ -15,10 +15,12 @@ class CodePushRegisterSubCommand extends Command<int> {
         'api-key',
         help: 'API key for authentication (skips browser flow).',
       )
+      // No `defaultsTo`: an option default would always win over the
+      // saved server, and a successful login then saves it — repointing
+      // a machine that was set up for another server.
       ..addOption(
         'server',
-        help: 'Code push server URL.',
-        defaultsTo: Constants.codePushDefaultServer,
+        help: kServerOptionHelp,
       );
   }
 

@@ -259,7 +259,11 @@ if (-not $env:FLUTTER_COMPILE_SDK) {
   static const codePushTokenKey = 'codepush_token';
   static const codePushServerKey = 'codepush_server';
   static const codePushAppIdKey = 'codepush_app_id';
-  static const codePushDefaultServer = 'http://localhost:8090';
+
+  /// The hosted code push API: what every command talks to unless
+  /// another server was chosen with `fcp codepush login --server <url>`
+  /// or `fcp config set codepush_server <url>`.
+  static const codePushDefaultServer = 'https://api.codepush.flutterplaza.com';
   static const codePushSigningKeyKey = 'codepush_signing_key';
   static const codePushPinnedCertKey = 'codepush_pinned_cert';
   static const codePushServerPublicKeyKey = 'codepush_server_public_key';
