@@ -57,9 +57,9 @@
 <main class="main-content">
   <h1>Code Push</h1>
   <p>
-    Code Push lets you push Dart code changes to deployed Flutter apps without
-    going through app store review. Users get updates within hours instead of
-    days.
+    Code Push lets you ship Dart-only fixes to your deployed Flutter apps
+    between store releases. Users get a fix within hours instead of waiting
+    for the next release.
   </p>
 
   <h2 id="how-it-works">How It Works</h2>
@@ -255,9 +255,12 @@ fcp codepush patch --build --platform apk --release-id RELEASE_ID --rollout 25</
         <code>fcp codepush setup</code> is verified against SHA-256 checksums from the server.</li>
     <li><strong>TLS:</strong> All server communication uses HTTPS. Optional certificate pinning
         is supported via <code>codepush_pinned_cert</code> in <code>~/.flutter_compilerc</code>.</li>
-    <li><strong>App store compliance:</strong> Code push uses native AOT compilation, not
-        interpretation. This complies with Apple&rsquo;s App Store Review Guidelines (3.3.2)
-        and Google Play policies.</li>
+    <li><strong>Store policies:</strong> Code push updates your app&rsquo;s Dart code at runtime
+        through a virtual-machine-based update mechanism. Store policies govern this kind of
+        mechanism, and you are the developer of record for your app. Review
+        <a href="https://support.google.com/googleplay/android-developer/answer/9888379">Google Play&rsquo;s Device and Network Abuse policy</a>
+        and <a href="https://developer.apple.com/app-store/review/guidelines/">App Store Review Guideline 3.3.2</a>,
+        and make your own distribution decision.</li>
   </ul>
 
   <h2 id="signing-and-migration">Signing &amp; Migration</h2>
