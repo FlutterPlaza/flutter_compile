@@ -2,26 +2,18 @@
 
 ## Unreleased
 
-- `fcp codepush release` (iOS) now keeps the app's dependency packages patch-compatible as well, not just the app's own libraries. The first release after upgrading recompiles once more than usual.
-
-- `fcp codepush patch` now warns when the target iOS release was built without widget guarding or without the interface freeze; `--allow-unguarded-release` acknowledges and silences it. Releases created by older versions are not affected.
-  - **Behavior change:** invalid `--rollout` values (for example `50%`, `fifty`, or an empty value — which previously defaulted to a silent full 100% rollout), unrecognized or empty `--platform` values (on both `release` and `patch` — any casing of the six documented values is now accepted and normalized, and `--platform android` with `--build` is rejected up front in favor of `apk`/`appbundle`), and an empty `--signing-key`, `--channel`, `--baseline`, `--patch-file`, `--package-prefix`, `--patch-entry-file`, or `--release-id` (on `patch`), an empty `--snapshot`, `--version`, `--app-id`, or `--baseline-id` (on `release`), or an empty `--flutter-version` (on both) are now rejected up front instead of being silently misread; argument mistakes are reported before any build work runs (a `--snapshot` path that doesn't exist is now itself reported up front: as an error when no `--build` could create it — previously a general failure later — and as a pre-build warning with `--build` for a path outside `build/` (a missing path under `build/` stays silent, since the build is about to create it); a `--snapshot` that names a directory — for example an app bundle instead of the binary file inside it — gets directory-specific guidance and is an up-front error even with `--build`, except for a directory under `build/` that the build itself can replace, which stays a warning — an `.app` bundle directory is an up-front error even there, since no build replaces a bundle directory with a file; a `--snapshot` that is a symbolic link whose target doesn't exist gets link-specific guidance — restore the target — as an up-front error without `--build`, while with `--build` it defers to the post-build check, since the build may create the link's target), and build-only flags passed without `--build` — and iOS-only flags on a non-iOS `--build` — now draw a warning on both commands instead of being silently ignored. When an upload will be signed, naming a pre-existing `--patch-file` now warns that signing rewrites that file in place (keep a copy if you need the original bytes). Release versions are validated up front on every platform (letters, digits, `.`, `_`, `+`, `-` only), and quoted pubspec `version:` values and trailing comments are now read correctly. Values of id-, version-, channel-, and package-URI-shaped flags are also trimmed of surrounding whitespace before use (a padded value previously mis-resolved silently). An iOS release uploaded via `--snapshot` now requires `--baseline-id` or `--allow-missing-baseline` regardless of how `--platform ios` is cased; and when `--build` is combined with a `--snapshot` that names bytes other than the build's own output, the saved baseline app and per-release archive are skipped (with an explanatory note), since they would not match what the release serves — and if those bytes carry no readable baseline identity and none is passed via `--baseline-id`, the release is rejected with guidance rather than created as one no device would ever update.
-
-- Fixed an issue where simple iOS patches (for example, a patch whose body is a single logging call) could crash or misbehave at run time.
-- Patches can now declare new `StatelessWidget` / `StatefulWidget` / `State` subclasses — for example, a patch that adds a new screen. The capability is applied at release build time: apps already in the field need one fresh `fcp codepush release --build` to benefit.
-  - The preparation adds a small dispatch cost on the widget base classes; `--no-extendable-widgets` opts a release out of it (patches that add new screens will fail on such a release).
-  - **Behavior change:** if the build unexpectedly cannot apply this preparation, `fcp codepush release --build` for iOS now fails with guidance instead of continuing silently.
-  - When the app's set of Dart libraries changes between releases (or the widget-guarding option is toggled), the next iOS release build compiles from scratch instead of incrementally; unchanged apps keep reusing the previous compile, and `flutter clean` reclaims old build directories.
-  - The local per-release archive now also stores the interface files the build used, and its `manifest.json` is format version 2: new keys record what the release build included. Keys absent in older v1 manifests mean unknown, not false; within v2, `has_interface_report` can also be `null`, meaning the build reused an unchanged compile.
-
-- iOS releases now upload the app binary that devices verify against; very large apps no longer fail the upload.
-- **Behavior change:** `fcp codepush release` for iOS now requires a baseline identity. `--build` stamps one automatically; when releasing a pre-built app, pass `--baseline-id` (it is read from the built app automatically when available), or opt out with `--allow-missing-baseline`. Stamping now requires a writable `ios/Runner/` *directory*, not just a writable `Info.plist` (the stamp is written via a temp-and-rename so a failed write never truncates the plist). **Behavior change:** when `ios/Runner/Info.plist` — or Android's `assets/codepush.yaml` — is a symbolic link into shared configuration, or sits inside a linked directory (a shared `assets/` dir), the stamp-and-restore now writes through the link(s) and preserves them; previously the Android write replaced a linked file with a regular one. Two consequences for linked configs: during the build, the link's target briefly carries this release's values (visible to sibling projects reading the shared file), and if the post-build restore fails, it is the link's *target* that needs cleaning — the failure message names it, since `git checkout` of the link path cannot restore the target. In a checkout where that directory is read-only (some CI mounts and build sandboxes), either make it writable, commit an `FCPBaselineId` into the plist beforehand, or pass `--allow-missing-baseline`; when a `--build` release of that build's own output cannot stamp, `--baseline-id` is now accepted only if it exactly matches an id the just-built app already embeds — a flag the shipped bytes contradict (or that nothing embeds) is rejected instead of being recorded as an identity no device would ever present; with `--allow-missing-baseline` also set, the contradicting flag is dropped with a warning and the release proceeds under the id the built app embeds when it has one, or without an identity when it doesn't. **Behavior change:** when the stamp succeeds, the id the built app actually *embeds* is now authoritative over it — a differing embedded id is recorded instead, since that is the id devices present; and if the built app embeds none (typically a flavored `INFOPLIST_FILE` or a `GENERATE_INFOPLIST_FILE = YES` target that never packages `ios/Runner/Info.plist`), the release now fails after the build with guidance instead of being recorded under an id the shipped app doesn't carry — such a release could never be matched by a device. Point the target at `ios/Runner/Info.plist`, commit an `FCPBaselineId` into the plist the target actually uses, or pass `--allow-missing-baseline`; an explicit `--baseline-id` cannot substitute there, since devices only send an embedded id. Releases without an identity are never delivered to devices, so the command now fails fast instead of creating one silently. In projects with both `android/` and `ios/`, `fcp codepush release` now asks for `--platform` whenever neither `--platform` nor `--build` is given — including `--snapshot` releases, whose platform determines which checks apply.
-- Fixed device installs being rejected after the build-time engine check repairs the built app: the repair now re-signs what it touched.
-
-- The code push app id is now recorded per project, so working on more than one code-push app on the same machine no longer repoints the others. `fcp codepush init` writes a `.flutter_compilerc` beside your `pubspec.yaml`; it holds only the app id — no credentials — so it is safe to commit. Projects that set none keep using `~/.flutter_compilerc` exactly as before, and `fcp config` says when a project overrides the key. The latest id is also mirrored into `~/.flutter_compilerc`, and `init` says so, so a project that has not been re-initialized still resolves an id. `fcp codepush init --app-id <existing>` records an existing app without creating a new one. Values in either file may be written as `key: value`; the surrounding spaces are ignored. Editing either file by hand now keeps your comments and blank lines, and comment lines are no longer listed as settings.
-- `fcp codepush release --build` and `fcp codepush patch --build` now check your saved login before the build starts, so an expired session no longer costs a full build.
-- `fcp codepush init` now scaffolds the current Android integration, and updates files it scaffolded in earlier versions in place. Files you have edited by hand are left untouched, with a note saying what still needs changing.
-- On Windows, `fcp codepush init` and `fcp codepush keys` now agree on where your signing keypair lives, under your user profile. A keypair an earlier version wrote elsewhere is moved there on the next `fcp codepush init` or `fcp codepush keys generate`, and if it cannot be moved it keeps being used where it is — no version generates a replacement key, which the server would reject.
+- iOS release builds now prepare the app so that more kinds of patch apply safely, including patches that rely on the app's dependency packages as well as its own code. Apps already in the field need one fresh `fcp codepush release --build` to benefit. `--no-extendable-widgets` opts a release out of the widget part of that preparation (see `--help`).
+- The first iOS release after upgrading recompiles once more than usual, and a release after the app's set of Dart libraries changes compiles from scratch. A release build that cannot apply the preparation now fails with guidance.
+- `fcp codepush patch` warns when the target iOS release was built without this preparation; `--allow-unguarded-release` acknowledges the warning. Releases created by older versions draw no warning.
+- **Behavior change:** `fcp codepush release` for iOS requires a baseline identity. `--build` adds one automatically. For a pre-built app the id is read from the app when available; otherwise pass the id that app embeds with `--baseline-id`, or, for special cases only, opt out with `--allow-missing-baseline`. A release without an identity is now rejected with guidance instead of being created. In a read-only checkout (some CI mounts), make `ios/Runner/` writable or commit an `FCPBaselineId` into `ios/Runner/Info.plist` beforehand.
+- **Behavior change:** `release` and `patch` check their arguments before any build work starts. Invalid or empty values (for example `--rollout 50%`) are rejected with guidance, and build-only flags without `--build`, or iOS-only flags on another platform, draw a warning.
+- **Behavior change:** in a project with both `android/` and `ios/`, `fcp codepush release` without `--build` now requires `--platform`.
+- **Behavior change:** when `ios/Runner/Info.plist` or Android's `assets/codepush.yaml` is a symbolic link, release builds write through the link and keep it. While the build runs, the shared file carries this release's values.
+- Fixes: small iOS patches that could crash or misbehave at run time; device installs being rejected after an iOS release build; release uploads failing for very large iOS apps.
+- The code push app id is now recorded per project, in a `.flutter_compilerc` beside your `pubspec.yaml` (it holds no credentials and is safe to commit), so working on several apps on one machine no longer repoints the others. Projects without the file keep using `~/.flutter_compilerc`. `fcp codepush init --app-id <existing>` records an existing app without creating a new one.
+- `fcp codepush release --build` and `fcp codepush patch --build` check your saved login before the build starts.
+- `fcp codepush init` scaffolds the current Android integration and updates files it scaffolded in earlier versions; files you edited by hand are left untouched, with a note saying what still needs changing.
+- On Windows, `fcp codepush init` and `fcp codepush keys` agree on where your signing keypair lives. A keypair an earlier version wrote elsewhere is moved, or keeps being used where it is; it is never replaced automatically.
 
 ## 0.19.15-rc.11
 
@@ -42,12 +34,12 @@
 
 ## 0.19.15-rc.7
 
-- Feature: `fcp codepush release --build` now writes a distribution-proof baseline identity into `ios/Runner/Info.plist` before building. This UUID survives App Store processing (App Thinning, re-signing, encryption) — unlike the binary hash which Apple's processing invalidates. TestFlight and App Store devices now receive patches correctly.
-- Pairs with `flutterplaza_code_push 0.1.11-rc.4` (reads the UUID on device) and a server update deployed alongside.
+- Fix: apps installed from TestFlight or the App Store now receive patches. `fcp codepush release --build` sets this up automatically.
+- Pairs with `flutterplaza_code_push 0.1.11-rc.4`.
 
 ## 0.19.15-rc.6
 
-- Fix: `fcp codepush patch --build` now uses the release's stored baseline identity from the server instead of computing it locally.
+- Fix: patches built with `fcp codepush patch --build` now reliably match the release they target.
 
 ## 0.19.15-rc.5
 
@@ -55,7 +47,7 @@
 
 ## 0.19.15-rc.4
 
-- Fix: `fcp codepush release --build` on larger iOS apps no longer fails with `HTTP 413`. The release upload now uses the same compact transport the patch upload already uses. Requires a server with the matching handler — the production service was updated alongside this release.
+- Fix: `fcp codepush release --build` no longer fails on larger iOS apps.
 
 ## 0.19.15-rc.3
 
@@ -73,29 +65,29 @@
 
 ## 0.19.14
 
-- Fix: iOS patches built via `fcp codepush patch --build` now ship in the correct format. Earlier 0.19.x releases produced a format iOS couldn't load.
+- Fix: iOS patches built via `fcp codepush patch --build` now load on device.
 - Fix: the update-available banner no longer appears when your local CLI is newer than the latest pub.dev version.
 - Pairs with `flutterplaza_code_push 0.1.10`.
 
 ## 0.19.13
 
-- Fix: iOS patch build pipeline corrected. Older releases produced patches the device couldn't load.
+- Fix: corrections to the iOS patch build.
 - Pairs with `flutterplaza_code_push 0.1.9`.
 
 ## 0.19.12
 
-- Fix: `fcp codepush patch --build` upload no longer fails on larger iOS patches. Uploads are now gzipped with metadata in the query string.
+- Fix: `fcp codepush patch --build` upload no longer fails on larger iOS patches.
 - Fix: server error responses surface a structured message instead of a JSON parse error.
 
 ## 0.19.11
 
-- Fix: iOS patch pipeline now packages the correct artifact. Earlier releases produced a file the device couldn't load.
-- Pre-upload format guard rejects wrong-format payloads with an actionable error.
+- Fix: corrections to iOS patch packaging.
+- `fcp codepush patch --build` stops before upload, with an actionable error, if the patch it built is in the wrong format.
 - Pairs with `flutterplaza_code_push 0.1.8`.
 
 ## 0.19.10
 
-- Feat: `fcp codepush patch --build` computes a baseline content hash and sends it with the upload so the SDK can refuse patches that don't match the device's running binary. Prevents a crash-loop on baseline drift.
+- Feat: patches built with `fcp codepush patch --build` can be refused on devices running a different app build than the one they target.
 
 ## 0.19.9
 
@@ -160,7 +152,7 @@ fcp codepush keys register      # local key already exists, just upload it
 ## 0.19.0
 
 - Security: patch signing is enforced by default — pass `--unsigned` to bypass.
-- Security: source uploads use RSA+AES hybrid encryption.
+- Security: source uploads are encrypted.
 - Security: `fcp codepush init` writes the public key to `Info.plist`.
 - Feat: `fcp codepush init` generates native setup automatically; flavored apps get manual integration instructions.
 - Feat: `fcp codepush release --build` and `patch --build` produce release-ready artifacts end to end.
@@ -170,7 +162,7 @@ fcp codepush keys register      # local key already exists, just upload it
 
 ## 0.18.0
 
-- Fix: `fcp codepush patch --build` now uses `flutter build` internally for correct type resolution.
+- Fix: type resolution in `fcp codepush patch --build`.
 - Feat: `--platform` flag on `fcp codepush patch`.
 - Feat: `appbundle` added as a supported Android platform.
 
