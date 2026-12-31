@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:args/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushStatusSubCommand extends Command<int> {
@@ -211,11 +212,14 @@ class CodePushStatusSubCommand extends Command<int> {
           'logged_in': false,
           'releases': <Map<String, dynamic>>[],
           'total_patches': 0,
-          'error': '$e',
+          'error':
+              connectionFailureMessage(e, serverUrl, oneLine: true) ?? '$e',
         }));
         return ExitCode.success.code;
       }
-      progress?.fail('Failed: $e');
+      progress?.fail(
+        connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+      );
       return ExitCode.software.code;
     } finally {
       client.close();

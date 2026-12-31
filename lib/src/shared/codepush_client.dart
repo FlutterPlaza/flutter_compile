@@ -80,15 +80,18 @@ class CodePushClient {
   final String _serverUrl;
   final HttpClient _http;
 
+  /// How long a connection to the server may take to open.
+  ///
+  /// One connect deadline for EVERY call site: without it a stalled
+  /// connect can hang the 'Uploading patch' spinner forever AFTER
+  /// the whole build/sign pipeline (readTargetRelease's explicit
+  /// timeout becomes a backstop rather than the only deadline).
+  /// Connect-only, so a slow-but-progressing large upload is never
+  /// cut off.
+  static const Duration connectDeadline = Duration(seconds: 30);
+
   /// Creates an [HttpClient] with optional certificate pinning.
   static HttpClient _createHttpClient(String? pinnedCertificatePath) {
-    // One connect deadline for EVERY call site: without it a stalled
-    // connect can hang the 'Uploading patch' spinner forever AFTER
-    // the whole build/sign pipeline (readTargetRelease's explicit
-    // timeout becomes a backstop rather than the only deadline).
-    // Connect-only, so a slow-but-progressing large upload is never
-    // cut off.
-    const connectDeadline = Duration(seconds: 30);
     if (pinnedCertificatePath == null) {
       return HttpClient()..connectionTimeout = connectDeadline;
     }
@@ -125,7 +128,12 @@ class CodePushClient {
     return F.readValueForKeyFromRcConfig(rcFile, Constants.codePushTokenKey);
   }
 
-  /// Read the stored server URL from ~/.flutter_compilerc (or use default).
+  /// The server the commands talk to: the one saved in
+  /// ~/.flutter_compilerc (`codepush_server`, written by a successful
+  /// login or by `fcp config set codepush_server <url>`), else
+  /// [Constants.codePushDefaultServer]. A blank saved value reads as
+  /// not set. `login` and `register` put their `--server` option ahead
+  /// of both.
   static Future<String> getServerUrl() async {
     final home = F.homeDir();
     final rcFile = File('$home/.flutter_compilerc');

@@ -8,6 +8,7 @@ import 'package:flutter_compile/src/commands/sdk_commands/_sdk_list.dart';
 import 'package:flutter_compile/src/commands/status_command.dart';
 import 'package:flutter_compile/src/daemon/file_watcher.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:flutter_compile/src/shared/constants.dart';
 import 'package:flutter_compile/src/shared/functions.dart';
 import 'package:flutter_compile/src/version.dart';
@@ -59,6 +60,22 @@ class DaemonPeer {
       return value.trim().isEmpty ? null : Directory(value);
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Awaits one code push server [call] for an RPC method.
+  ///
+  /// When the server cannot be reached, the caller gets an RPC error
+  /// that names the server and says how to choose another — not the
+  /// raw exception with its stack trace, which is what an uncaught
+  /// error is turned into.
+  static Future<T> _serverCall<T>(String serverUrl, Future<T> call) async {
+    try {
+      return await call;
+    } catch (e) {
+      final message = connectionFailureMessage(e, serverUrl, oneLine: true);
+      if (message == null) rethrow;
+      throw rpc.RpcException(-32603, message);
     }
   }
 
@@ -226,7 +243,10 @@ class DaemonPeer {
       final serverUrl = await CodePushClient.getServerUrl();
       final client = CodePushClient(serverUrl: serverUrl);
       try {
-        final result = await client.listReleases(token: token, appId: appId);
+        final result = await _serverCall(
+          serverUrl,
+          client.listReleases(token: token, appId: appId),
+        );
         if (result['status_code'] != 200) {
           throw rpc.RpcException(
             -32603,
@@ -248,7 +268,10 @@ class DaemonPeer {
       final serverUrl = await CodePushClient.getServerUrl();
       final client = CodePushClient(serverUrl: serverUrl);
       try {
-        final result = await client.getAccount(token);
+        final result = await _serverCall(
+          serverUrl,
+          client.getAccount(token),
+        );
         if (result['status_code'] != 200) {
           throw rpc.RpcException(
             -32603,
@@ -271,9 +294,9 @@ class DaemonPeer {
       final serverUrl = await CodePushClient.getServerUrl();
       final client = CodePushClient(serverUrl: serverUrl);
       try {
-        final result = await client.listPatches(
-          token: token,
-          releaseId: releaseId,
+        final result = await _serverCall(
+          serverUrl,
+          client.listPatches(token: token, releaseId: releaseId),
         );
         if (result['status_code'] != 200) {
           throw rpc.RpcException(

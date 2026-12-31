@@ -13,6 +13,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 
+import '../../helpers/network_fakes.dart';
 import '../../helpers/temp_home.dart';
 
 class MockLogger extends Mock implements Logger {}
@@ -544,6 +545,73 @@ void main() {
         expect(msg['error'], isNull);
         final result = msg['result'] as Map<String, dynamic>;
         expect(result['value'], 'machine-app');
+      });
+    });
+
+    test('code push RPCs send nothing before a login', () async {
+      // Nothing saved: the server these would ask is the hosted one.
+      final network = FailingNetwork(
+        const SocketException("Failed host lookup: 'nowhere'"),
+      );
+
+      for (final call in <(String, Map<String, dynamic>?)>[
+        ('codepush.account', null),
+        ('codepush.status', {'app_id': 'app-1'}),
+        ('codepush.patches', {'release_id': 'release-1'}),
+      ]) {
+        final msg = await HttpOverrides.runWithHttpOverrides(
+          () => request(call.$1, params: call.$2),
+          network,
+        );
+
+        final error = msg['error'] as Map<String, dynamic>;
+        expect(error['code'], -32600, reason: call.$1);
+        expect(error['message'], 'Not logged in to code push.');
+      }
+      expect(network.attempts, isEmpty);
+    });
+
+    // An IDE shows `error.message` as it arrives. Left uncaught, a
+    // connection failure reaches it as the raw exception text with the
+    // stack trace attached.
+    group('code push RPCs when the server cannot be reached', () {
+      const address = unreachableLoopbackServer;
+
+      setUp(() async {
+        // Logged in, to a loopback port nothing is listening on.
+        await CodePushClient.storeToken('saved-login-marker');
+        await CodePushClient.storeServerUrl(address);
+      });
+
+      final calls = <String, Map<String, dynamic>?>{
+        'codepush.account': null,
+        'codepush.status': {'app_id': 'app-1'},
+        'codepush.patches': {'release_id': 'release-1'},
+      };
+
+      calls.forEach((method, params) {
+        test('$method names the server and the way to choose another',
+            () async {
+          final msg = await request(method, params: params);
+
+          expect(msg['result'], isNull);
+          final error = msg['error'] as Map<String, dynamic>;
+          expect(error['code'], -32603);
+          expect(
+            error['message'],
+            'Could not reach the code push server at $address: the '
+            'connection was refused. Check that the server is running and '
+            'that the address is right. To use a different server, run '
+            '"fcp codepush login --server <url>" or "fcp config set '
+            'codepush_server <url>". The default is '
+            'https://api.codepush.flutterplaza.com.',
+          );
+          // Nothing but the echoed request: no exception text, no stack
+          // trace, and never the saved login.
+          expect((error['data'] as Map).keys, ['request']);
+          expect(json.encode(msg), isNot(contains('Exception')));
+          expect(json.encode(msg), isNot(contains('saved-login-marker')));
+        });
       });
     });
   });

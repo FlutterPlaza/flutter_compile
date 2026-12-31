@@ -42,6 +42,8 @@ void main() {
   late _MockBuildService buildService;
   late List<String>? capturedBuildArgs;
   late String? capturedBuildPlatform;
+  late HttpServer server;
+  late List<String> requests;
 
   setUpAll(() {
     registerFallbackValue(_FakeArtifactManager());
@@ -50,6 +52,22 @@ void main() {
   setUp(() async {
     tempHome.setUp();
     await CodePushClient.storeToken('test-token');
+
+    // `run()` checks the saved login before it builds. That request goes
+    // to this loopback stub, never to a real server: with no server
+    // saved, the command would ask the hosted service instead.
+    requests = [];
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      await request.drain<void>();
+      requests.add('${request.method} ${request.uri.path}');
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..write('{}');
+      await request.response.close();
+    });
+    await CodePushClient.storeServerUrl('http://127.0.0.1:${server.port}');
 
     // A throwaway project: `run()` reaches for ios/Runner/Info.plist and
     // the Android config asset relative to the current directory, and
@@ -60,9 +78,10 @@ void main() {
     project = Directory.systemTemp.createTempSync('release_run_');
     File('${project.path}/pubspec.yaml').writeAsStringSync('name: demo\n');
     Directory.current = project;
-    addTearDown(() {
+    addTearDown(() async {
       Directory.current = previousCwd;
       project.deleteSync(recursive: true);
+      await server.close(force: true);
       tempHome.tearDown();
     });
 
@@ -96,7 +115,7 @@ void main() {
     ).thenAnswer((_) async => true);
     // Returning false ends `run()` right after the call: everything this
     // file asserts has already happened, and nothing downstream (an
-    // upload, a real server) is reached.
+    // upload) is reached.
     when(
       () => buildService.buildRelease(
         platform: any(named: 'platform'),
@@ -171,6 +190,15 @@ void main() {
           reason: platform,
         );
       }
+    });
+  });
+
+  group('saved-login check', () {
+    test('asks the saved server, once, before the build', () async {
+      await runRelease([...baseArgs, '--platform', 'apk']);
+
+      expect(requests, ['GET /api/v1/account']);
+      expect(capturedBuildPlatform, 'apk');
     });
   });
 

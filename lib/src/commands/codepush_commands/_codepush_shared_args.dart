@@ -2,7 +2,17 @@
 // body per rule, so the two commands cannot drift).
 
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/constants.dart';
 import 'package:mason_logger/mason_logger.dart';
+
+/// Help for `--server`, shared by `login` and `register` so the two
+/// describe — and follow — the same order: the option, then the saved
+/// server, then the hosted default.
+const String kServerOptionHelp =
+    'Code push server URL. Defaults to the server saved by an earlier '
+    'login or by `fcp config set codepush_server <url>`, then to '
+    '${Constants.codePushDefaultServer}. The server you log in to is '
+    'saved for later commands.';
 
 /// Every `--platform` value the code push commands understand: the
 /// six documented ones plus 'android', the alias the patch command's

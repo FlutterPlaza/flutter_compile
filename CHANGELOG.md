@@ -14,6 +14,7 @@
 - Fixes: small iOS patches that could crash or misbehave at run time; device installs being rejected after an iOS release build; release uploads failing for very large iOS apps.
 - The code push app id is now recorded per project, in a `.flutter_compilerc` beside your `pubspec.yaml` (it holds no credentials and is safe to commit), so working on several apps on one machine no longer repoints the others. Projects without the file keep using `~/.flutter_compilerc`. `fcp codepush init --app-id <existing>` records an existing app without creating a new one.
 - `fcp codepush release --build` and `fcp codepush patch --build` check your saved login before the build starts.
+- **Behavior change:** `fcp codepush login` signs in to the hosted service by default. A server chosen with `--server`, or saved by an earlier login, is still used. When the server cannot be reached, the commands say which server was tried and how to choose another.
 - `fcp codepush init` scaffolds the current Android integration and updates files it scaffolded in earlier versions; files you edited by hand are left untouched, with a note saying what still needs changing.
 - On Windows, `fcp codepush init` and `fcp codepush keys` agree on where your signing keypair lives. A keypair an earlier version wrote elsewhere is moved, or keeps being used where it is; it is never replaced automatically.
 

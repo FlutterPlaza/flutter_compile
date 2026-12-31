@@ -2,12 +2,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/command_runner.dart';
+import 'package:flutter_compile/src/commands/codepush_commands/_codepush_shared_args.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
-import 'package:flutter_compile/src/shared/constants.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushLoginSubCommand extends Command<int> {
-  CodePushLoginSubCommand(this._logger) {
+  CodePushLoginSubCommand(
+    this._logger, {
+    Future<void> Function(String url)? openBrowser,
+  }) : _openBrowser = openBrowser ?? _openSystemBrowser {
     argParser
       ..addOption(
         'api-key',
@@ -15,14 +19,15 @@ class CodePushLoginSubCommand extends Command<int> {
       )
       ..addOption(
         'server',
-        help: 'Code push server URL. Defaults to the value stored in '
-            '~/.flutter_compilerc (set by previous login or '
-            '`fcp codepush config --server`), or '
-            '${Constants.codePushDefaultServer} if unset.',
+        help: kServerOptionHelp,
       );
   }
 
   final Logger _logger;
+
+  /// Opens the authorization page. Test seam: a test must not start a
+  /// real browser.
+  final Future<void> Function(String url) _openBrowser;
 
   @override
   final String name = 'login';
@@ -30,26 +35,27 @@ class CodePushLoginSubCommand extends Command<int> {
   final String description = 'Authenticate with the code push server.';
 
   @override
-  Future<int> run() async {
-    final serverUrl = (argResults?['server'] as String?) ??
-        await CodePushClient.getServerUrl();
+  Future<int> run() => runWith(
+        apiKey: argResults?['api-key'] as String?,
+        serverUrl: argResults?['server'] as String?,
+      );
 
-    // If --api-key provided, use the old direct login flow.
-    final apiKey = argResults?['api-key'] as String?;
-    if (apiKey != null && apiKey.isNotEmpty) {
-      return _loginWithApiKey(serverUrl, apiKey);
-    }
-
-    // Default: browser-based device authorization flow.
-    return _loginWithBrowser(serverUrl);
-  }
-
-  /// Called by register command to forward args.
+  /// Runs the login. Also called by the register command, which
+  /// forwards its own options.
+  ///
+  /// The server is the first of: [serverUrl] (`--server`), the saved
+  /// server, the hosted default. Whichever it is gets saved once the
+  /// login succeeds, so later commands keep using it.
   Future<int> runWith({String? apiKey, String? serverUrl}) async {
     final server = serverUrl ?? await CodePushClient.getServerUrl();
+    _logger.detail('Code push server: ${displayServerUrl(server)}');
+
+    // If --api-key provided, use the direct login flow.
     if (apiKey != null && apiKey.isNotEmpty) {
       return _loginWithApiKey(server, apiKey);
     }
+
+    // Default: browser-based device authorization flow.
     return _loginWithBrowser(server);
   }
 
@@ -58,7 +64,11 @@ class CodePushLoginSubCommand extends Command<int> {
     _logger.info('');
 
     // Step 1: Request a device code.
-    final httpClient = HttpClient();
+    final httpClient = HttpClient()
+      ..connectionTimeout = CodePushClient.connectDeadline;
+    // The spinner while it is running: a failure from then on has to
+    // end it, or its message is written into the spinner's own line.
+    Progress? waiting;
     try {
       final uri = Uri.parse('$serverUrl/api/v1/auth/device');
       final request = await httpClient.postUrl(uri);
@@ -98,6 +108,7 @@ class CodePushLoginSubCommand extends Command<int> {
 
       _logger.info('');
       final progress = _logger.progress('Waiting for authorization');
+      waiting = progress;
 
       // Step 3: Poll for completion.
       for (var i = 0; i < 300 ~/ interval; i++) {
@@ -118,6 +129,7 @@ class CodePushLoginSubCommand extends Command<int> {
           await CodePushClient.storeToken(token);
           await CodePushClient.storeServerUrl(serverUrl);
           progress.complete('Authenticated successfully');
+          waiting = null;
 
           final user = pollData['user'] as Map<String, dynamic>?;
           if (user != null) {
@@ -140,7 +152,13 @@ class CodePushLoginSubCommand extends Command<int> {
       progress.fail('Timed out waiting for authorization.');
       return ExitCode.software.code;
     } catch (e) {
-      _logger.err('Login failed: $e');
+      final message =
+          connectionFailureMessage(e, serverUrl) ?? 'Login failed: $e';
+      if (waiting != null) {
+        waiting.fail(message);
+      } else {
+        _logger.err(message);
+      }
       return ExitCode.software.code;
     } finally {
       httpClient.close();
@@ -176,14 +194,17 @@ class CodePushLoginSubCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
-      progress.fail('Failed to connect to server: $e');
+      progress.fail(
+        connectionFailureMessage(e, serverUrl) ??
+            'Failed to connect to server: $e',
+      );
       return ExitCode.software.code;
     } finally {
       client.close();
     }
   }
 
-  Future<void> _openBrowser(String url) async {
+  static Future<void> _openSystemBrowser(String url) async {
     if (Platform.isMacOS) {
       await Process.run('open', [url]);
     } else if (Platform.isLinux) {

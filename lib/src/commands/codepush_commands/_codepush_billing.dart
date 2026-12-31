@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushBillingSubCommand extends Command<int> {
@@ -92,7 +93,9 @@ class _BillingUsageCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
-      progress.fail('Failed: $e');
+      progress.fail(
+        connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+      );
       return ExitCode.software.code;
     } finally {
       httpClient.close();

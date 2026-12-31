@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:args/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushAccountSubCommand extends Command<int> {
@@ -106,10 +107,16 @@ class CodePushAccountSubCommand extends Command<int> {
       return ExitCode.success.code;
     } catch (e) {
       if (asJson) {
-        _logger.info(json.encode({'logged_in': false, 'error': '$e'}));
+        _logger.info(json.encode({
+          'logged_in': false,
+          'error':
+              connectionFailureMessage(e, serverUrl, oneLine: true) ?? '$e',
+        }));
         return ExitCode.success.code;
       }
-      progress?.fail('Failed to connect: $e');
+      progress?.fail(
+        connectionFailureMessage(e, serverUrl) ?? 'Failed to connect: $e',
+      );
       return ExitCode.software.code;
     } finally {
       client.close();

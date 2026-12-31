@@ -1,0 +1,147 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/args.dart';
+import 'package:flutter_compile/src/commands/codepush_commands/_codepush_login.dart';
+import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:mason_logger/mason_logger.dart';
+import 'package:test/test.dart';
+
+import '../../../helpers/recording_logger.dart';
+import '../../../helpers/temp_home.dart';
+import '../../../helpers/test_helpers.dart';
+
+/// Exposes the command with parsed args so `run()` itself is exercised.
+class _ParsedArgsLoginCommand extends CodePushLoginSubCommand {
+  _ParsedArgsLoginCommand(super.logger, {super.openBrowser});
+
+  ArgResults? parsedArgs;
+
+  @override
+  ArgResults? get argResults => parsedArgs;
+}
+
+/// The browser sign-in, end to end against a loopback stand-in for the
+/// server. The browser itself is a recorded call: a test must not open
+/// one.
+void main() {
+  final tempHome = TempHome();
+  late HttpServer server;
+  late String address;
+  late List<String> requests;
+  late List<String> opened;
+  late List<String> shown;
+  late MockLogger logger;
+
+  /// How the stand-in answers the "has the user approved yet?" poll.
+  late Future<void> Function(HttpRequest request) answerPoll;
+
+  setUp(() async {
+    tempHome.setUp();
+    logger = MockLogger();
+    shown = recordOutput(logger);
+    requests = [];
+    opened = [];
+
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    address = 'http://127.0.0.1:${server.port}';
+    server.listen((request) async {
+      await request.drain<void>();
+      requests.add('${request.method} ${request.uri.path}');
+      if (request.method == 'POST') {
+        request.response
+          ..statusCode = HttpStatus.created
+          ..headers.contentType = ContentType.json
+          ..write(
+            json.encode({
+              'device_code': 'device-code-marker',
+              'user_code': 'ABCD-1234',
+              'authorize_url': '$address/authorize?code=ABCD-1234',
+              // Seconds between polls: the smallest the command accepts.
+              'interval': 1,
+            }),
+          );
+        await request.response.close();
+      } else {
+        await answerPoll(request);
+      }
+    });
+  });
+
+  tearDown(() async {
+    await server.close(force: true);
+    tempHome.tearDown();
+  });
+
+  Future<int> runLogin(List<String> args) {
+    final command = _ParsedArgsLoginCommand(
+      logger,
+      openBrowser: (url) async => opened.add(url),
+    );
+    command.parsedArgs = command.argParser.parse(args);
+    return command.run();
+  }
+
+  test('signs in, and saves the server it signed in to', () async {
+    answerPoll = (request) async {
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..write(
+          json.encode({
+            'status': 'complete',
+            'token': 'tok-NEW',
+            'user': {'email': 'dev@example.com', 'tier': 'hobby'},
+          }),
+        );
+      await request.response.close();
+    };
+
+    final exitCode = await runLogin(['--server', address]);
+
+    expect(exitCode, ExitCode.success.code, reason: shown.join('\n'));
+    expect(
+      requests,
+      ['POST /api/v1/auth/device', 'GET /api/v1/auth/device'],
+    );
+    expect(opened, ['$address/authorize?code=ABCD-1234']);
+    expect(shown, contains('complete: Authenticated successfully'));
+    expect(await CodePushClient.getStoredToken(), 'tok-NEW');
+    // Later commands go where the login went.
+    expect(await CodePushClient.getServerUrl(), address);
+  });
+
+  test(
+      'a connection lost while waiting ends the spinner with the message, '
+      'and never shows the one-time code in the request', () async {
+    answerPoll = (request) async {
+      // Hang up without answering.
+      final socket = await request.response.detachSocket(writeHeaders: false);
+      socket.destroy();
+    };
+
+    final exitCode = await runLogin(['--server', address]);
+
+    expect(exitCode, ExitCode.software.code);
+    expect(shown, contains('progress: Waiting for authorization'));
+    final lines = shown.last.split('\n');
+    expect(
+      lines.first,
+      startsWith(
+        'fail: Could not reach the code push server at $address: the '
+        'connection failed',
+      ),
+    );
+    expect(lines, hasLength(3));
+    expect(
+      lines.last,
+      'To use a different server, run "fcp codepush login --server <url>" '
+      'or "fcp config set codepush_server <url>". The default is '
+      'https://api.codepush.flutterplaza.com.',
+    );
+    final everything = shown.join('\n');
+    expect(everything, isNot(contains('device-code-marker')));
+    expect(everything, isNot(contains('Exception')));
+    expect(await CodePushClient.getStoredToken(), isNull);
+  });
+}

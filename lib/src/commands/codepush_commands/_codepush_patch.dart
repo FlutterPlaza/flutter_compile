@@ -7,6 +7,7 @@ import 'package:flutter_compile/src/commands/codepush_commands/_codepush_shared_
 import 'package:flutter_compile/src/shared/codepush_artifact_manager.dart';
 import 'package:flutter_compile/src/shared/codepush_build_service.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
 import 'package:flutter_compile/src/shared/ios_patch_entry_target.dart';
 import 'package:mason_logger/mason_logger.dart';
 
@@ -1469,7 +1470,9 @@ class CodePushPatchSubCommand extends Command<int> {
 
         return ExitCode.success.code;
       } catch (e) {
-        progress.fail('Failed: $e');
+        progress.fail(
+          connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+        );
         return ExitCode.software.code;
       }
     } finally {
