@@ -149,10 +149,21 @@ void main() {
         expect(patch.argParser.options, contains('signing-key'));
       });
 
-      test('has --baseline option', () {
+      test('still parses --baseline, and keeps it out of --help', () {
         final cmd = commandRunner.commands['codepush']!;
         final patch = cmd.subcommands['patch']!;
+        // Parseable: a script that still passes it must reach the
+        // command's own explanation, not "Could not find an option".
         expect(patch.argParser.options, contains('baseline'));
+        expect(
+          patch.argParser.parse(['--baseline', 'x'])['baseline'],
+          'x',
+        );
+        // Not advertised: the command refuses any use of it.
+        expect(patch.argParser.options['baseline']!.hide, isTrue);
+        expect(patch.argParser.usage, isNot(contains('--baseline')));
+        // The check above is not vacuous: a visible option does show.
+        expect(patch.argParser.usage, contains('--rollout'));
       });
 
       test('has --patch-entry-file option', () {

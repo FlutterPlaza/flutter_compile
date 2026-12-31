@@ -2630,40 +2630,6 @@ class CodePushBuildService {
     );
   }
 
-  /// Produce a binary diff between [baseline] and [updated], using the
-  /// build tool. Returns the raw patch bytes or null on failure.
-  Future<Uint8List?> diffBytes({
-    required Uint8List baseline,
-    required Uint8List updated,
-    required CodePushArtifactManager artifactManager,
-  }) async {
-    final tool = await artifactManager.ensureBuildTool();
-    if (tool == null) return null;
-
-    final tempDir = Directory.systemTemp.createTempSync('fcp_diff_');
-    try {
-      final baselineFile = File('${tempDir.path}/baseline.bin')
-        ..writeAsBytesSync(baseline);
-      final updatedFile = File('${tempDir.path}/updated.bin')
-        ..writeAsBytesSync(updated);
-      final outFile = '${tempDir.path}/patch.bin';
-      final result = Process.runSync(tool, [
-        'diff',
-        baselineFile.path,
-        updatedFile.path,
-        '-o',
-        outFile,
-      ]);
-      if (result.exitCode != 0) {
-        _logger.err('Binary diff failed: ${result.stderr}');
-        return null;
-      }
-      return Uint8List.fromList(File(outFile).readAsBytesSync());
-    } finally {
-      tempDir.deleteSync(recursive: true);
-    }
-  }
-
   /// Wrap [payload] in the runtime container format and write it to
   /// [outputPath]. Delegates to the build tool.
   Future<bool> packagePayload({

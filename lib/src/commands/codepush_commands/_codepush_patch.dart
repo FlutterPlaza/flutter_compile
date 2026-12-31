@@ -11,7 +11,10 @@ import 'package:flutter_compile/src/shared/ios_patch_entry_target.dart';
 import 'package:mason_logger/mason_logger.dart';
 
 class CodePushPatchSubCommand extends Command<int> {
-  CodePushPatchSubCommand(this._logger) {
+  CodePushPatchSubCommand(
+    this._logger, {
+    CodePushBuildService? buildService,
+  }) : _injectedBuildService = buildService {
     argParser
       ..addOption('release-id', help: 'The release ID to patch against.')
       ..addOption(
@@ -33,10 +36,11 @@ class CodePushPatchSubCommand extends Command<int> {
         help: 'Additional --dart-define values to forward to flutter build '
             'when --build is used. Repeat for multiple values.',
       )
-      ..addOption(
-        'baseline',
-        help: 'Path to the baseline snapshot for binary diffing.',
-      )
+      // Not supported in this version: [baselineArgError] refuses any
+      // use of it. It stays parseable — and hidden from --help — so a
+      // script that still passes it gets that explanation rather than
+      // "Could not find an option named".
+      ..addOption('baseline', hide: true)
       ..addOption(
         'signing-key',
         help: 'Path to RSA private key for signing the patch.',
@@ -109,6 +113,10 @@ class CodePushPatchSubCommand extends Command<int> {
   }
 
   final Logger _logger;
+
+  /// Test seam: a build service injected by tests; production
+  /// construction happens in [run].
+  final CodePushBuildService? _injectedBuildService;
 
   /// Warn when the target [release] (its server JSON, or null when it
   /// could not be fetched) was recorded as built without the
@@ -411,12 +419,11 @@ class CodePushPatchSubCommand extends Command<int> {
   }
 
   /// iOS build-only flags passed without --build are read by
-  /// nothing — the quiet misreading baselineArgCheck already warns
-  /// for; the same rule for its four siblings, in one line (the new
-  /// early entry-file validation is gated on the build path, so
-  /// without this the identical typo is loud under --build and
-  /// silent without it). Returns the warning or null. Public for
-  /// tests; reads its own args.
+  /// nothing — a quiet misreading worth a warning, in one line for
+  /// all four (the new early entry-file validation is gated on the
+  /// build path, so without this the identical typo is loud under
+  /// --build and silent without it). Returns the warning or null.
+  /// Public for tests; reads its own args.
   String? buildOnlyFlagsWarning({String? resolvedPlatform}) {
     final shouldBuild = argResults?['build'] as bool? ?? false;
     // ONE list for the "iOS only." flags, consumed by both axes — a
@@ -698,46 +705,35 @@ class CodePushPatchSubCommand extends Command<int> {
     return 'Rollout percentage must be an integer between 1 and 100.';
   }
 
-  /// The pre-build `--baseline` check: (warning, error). Present-
-  /// but-blank is an ERROR like every other boundary read (an unset
-  /// CI variable — pre-fix it silently uploaded a full snapshot
-  /// with BOTH advisories suppressed by the isEmpty guards). The
-  /// path value is deliberately NOT trimmed for the stat (a leading
-  /// space can be a legitimate filename; the trim below only
-  /// classifies blank-as-unset), matching the late reader. The
-  /// two advisory directions stay warnings, not exits: without
-  /// `--build` the flag is read by nothing (the diff comes from the
-  /// freshly built snapshot) — the quiet misreading worth flagging;
-  /// with `--build`, a path that does not exist means a
-  /// full-snapshot upload, legitimate but worth saying where the
-  /// operator can still cheaply abort (the packaging step repeats
-  /// it in context). Public for tests; reads its own args.
-  (String?, String?) baselineArgCheck() {
-    final baselineArg = argResults?['baseline'] as String?;
-    if (baselineArg == null) return (null, null);
-    if (baselineArg.trim().isEmpty) {
-      return (
-        null,
-        'Empty --baseline value (an unset CI variable?). Pass a baseline '
-            'path, or drop the flag to upload a full snapshot.',
-      );
-    }
-    final shouldBuild = argResults?['build'] as bool? ?? false;
-    if (!shouldBuild) {
-      return (
-        '--baseline is only used together with --build; ignoring it.',
-        null,
-      );
-    }
-    if (!File(baselineArg).existsSync()) {
-      return (
-        'Baseline not found at $baselineArg — the patch will upload '
-            'as a full snapshot, not a diff.',
-        null,
-      );
-    }
-    return (null, null);
-  }
+  /// The `--baseline` refusal. ONE text for every way the option can
+  /// arrive — with or without `--build`, whatever its value — so it
+  /// says only what holds in all of them: what the option asks for,
+  /// that no work was done, and the one remedy.
+  static const baselineUnsupportedMessage =
+      '--baseline is not supported in this version: it asks for a patch '
+      'made as a diff against a baseline file, and installed apps cannot '
+      'apply such a patch. The command stopped before doing any work. '
+      'Run it again without --baseline.';
+
+  /// The `--baseline` check: the refusal, or null when the option is
+  /// absent.
+  ///
+  /// PRESENCE alone decides — not the value, not a stat of the file
+  /// it names, not `--build`. Each narrower rule left a way through.
+  /// A verdict that depended on the file existing could differ
+  /// between the start of the command and the end of a build. One
+  /// that depended on `--build` missed `--baseline $UNSET --build`:
+  /// an unset, unquoted variable makes the parser take `--build` as
+  /// the option's VALUE — no build, and a patch file left by an
+  /// earlier run goes up in its place.
+  ///
+  /// [run] asks this before anything else, the login check included:
+  /// a refusal that surfaced only after the operator had logged in or
+  /// set up signing keys would have cost that setup for nothing.
+  /// Nothing else in this command reads the option. Public for tests;
+  /// reads its own args.
+  String? baselineArgError() =>
+      argResults?['baseline'] == null ? null : baselineUnsupportedMessage;
 
   /// The missing-patch-file error. Under `--build` it names the path
   /// the build writes ([kPatchOutputPath]) and that `--patch-file`
@@ -804,6 +800,15 @@ class CodePushPatchSubCommand extends Command<int> {
 
   @override
   Future<int> run() async {
+    // Ahead of everything, the login check included: `--baseline` is
+    // refused on the parsed arguments alone, so no setup — a login, a
+    // signing key — is spent on a command that could only end here.
+    final baselineError = baselineArgError();
+    if (baselineError != null) {
+      _logger.err(baselineError);
+      return ExitCode.usage.code;
+    }
+
     final token = await CodePushClient.getStoredToken();
     if (token == null || token.isEmpty) {
       _logger.err('Not logged in. Run "fcp codepush login" first.');
@@ -825,7 +830,8 @@ class CodePushPatchSubCommand extends Command<int> {
 
     // If --build, use flutter build to compile, then extract the snapshot.
     final shouldBuild = argResults?['build'] as bool? ?? false;
-    final buildService = CodePushBuildService(logger: _logger);
+    final buildService =
+        _injectedBuildService ?? CodePushBuildService(logger: _logger);
     String? generatedIosTargetPath;
     String? builtPlatform;
     CodePushClient? client;
@@ -895,11 +901,6 @@ class CodePushPatchSubCommand extends Command<int> {
             ? ExitCode.usage.code
             : ExitCode.software.code;
       }
-      final (baselineWarning, baselineError) = baselineArgCheck();
-      if (baselineError != null) {
-        _logger.err(baselineError);
-        return ExitCode.usage.code;
-      }
       if (builtPlatform == 'ios') {
         final entryError = patchEntryFileArgError();
         if (entryError != null) {
@@ -909,9 +910,6 @@ class CodePushPatchSubCommand extends Command<int> {
       }
       if (patchCheck.warning != null) {
         _logger.warn(patchCheck.warning!);
-      }
-      if (baselineWarning != null) {
-        _logger.warn(baselineWarning);
       }
       final buildOnlyWarning =
           buildOnlyFlagsWarning(resolvedPlatform: builtPlatform);
@@ -1198,38 +1196,10 @@ class CodePushPatchSubCommand extends Command<int> {
           return ExitCode.software.code;
         }
 
-        // If baseline is provided, compute a binary diff via the build tool
-        // instead of uploading the full snapshot.
-        Uint8List payloadData;
-        final baselinePath = argResults?['baseline'] as String?;
-        if (baselinePath != null && File(baselinePath).existsSync()) {
-          final diffProgress = _logger.progress('Computing binary diff');
-          final baseline = File(baselinePath).readAsBytesSync();
-          final diff = await buildService.diffBytes(
-            baseline: Uint8List.fromList(baseline),
-            updated: Uint8List.fromList(snapshotData),
-            artifactManager: artifactManager,
-          );
-          if (diff == null) {
-            diffProgress.fail('Binary diff failed');
-            return ExitCode.software.code;
-          }
-          payloadData = diff;
-          final savings = snapshotData.length - payloadData.length;
-          diffProgress.complete(
-            'Diff: ${payloadData.length} bytes '
-            '(saved ${savings > 0 ? savings : 0} bytes)',
-          );
-        } else {
-          payloadData = Uint8List.fromList(snapshotData);
-          // Blank was rejected by baselineArgCheck; only null means
-          // no flag here.
-          if (baselinePath != null) {
-            _logger.warn(
-              'Baseline not found at $baselinePath, using full snapshot.',
-            );
-          }
-        }
+        // What is packaged is exactly the payload that passed the
+        // check above. `--baseline` (a diff in its place) is refused
+        // at the top of run() and read by nothing here.
+        final payloadData = Uint8List.fromList(snapshotData);
 
         final packageProgress = _logger.progress('Packaging patch');
         final packaged = await buildService.packagePayload(
