@@ -1,6 +1,8 @@
 // Shared boundary-argument rules for the code push commands (one
 // body per rule, so the two commands cannot drift).
 
+import 'dart:io';
+
 import 'package:flutter_compile/src/shared/codepush_client.dart';
 import 'package:flutter_compile/src/shared/constants.dart';
 import 'package:mason_logger/mason_logger.dart';
@@ -14,6 +16,31 @@ const String kServerOptionHelp =
     '`fcp config set codepush_server <url>`, then to '
     '${Constants.codePushDefaultServer}. The server you log in to is '
     'saved for later commands.';
+
+/// The `status` command line for advice that sends someone to look at
+/// what the server holds — after a request that may have reached it,
+/// for one.
+///
+/// `status` stops without an app id, so the advice carries one. The id
+/// is found the way `status` finds it: the project's file first, then
+/// the machine-wide setting. When there is none — ids passed on the
+/// command line, as in CI — a placeholder says what to put there.
+/// Nothing else from the saved configuration is read or shown.
+///
+/// [projectDir] is where the search for the project's file starts; the
+/// current directory when it is left out, as for `status`.
+Future<String> statusCommandAdvice({Directory? projectDir}) async {
+  String? appId;
+  try {
+    appId = await CodePushClient.getAppId(projectDir: projectDir);
+  } on Exception {
+    // The advice belongs to a failure message; it must not replace it
+    // with a failure of its own.
+    appId = null;
+  }
+  final shown = appId == null || appId.isEmpty ? '<your app id>' : appId;
+  return 'fcp codepush status --app-id $shown';
+}
 
 /// Every `--platform` value the code push commands understand: the
 /// six documented ones plus 'android', the alias the patch command's

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_compile/src/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/functions.dart';
 import 'package:mason_logger/mason_logger.dart';
 import 'package:test/test.dart';
 
@@ -44,15 +45,15 @@ const _whenLost = <String, (String, String)>{
   ),
   'patch': (
     'POST /api/v1/patches?release_id=release-1&',
-    '$_arrived: the patch may have been created. Run "fcp codepush status" '
-        'to see the patches of release release-1 before you run this '
-        'command again.',
+    '$_arrived: the patch may have been created. Run "fcp codepush status '
+        '--app-id <your app id>" to see the patches of release release-1 '
+        'before you run this command again.',
   ),
   'rollback': (
     'POST /api/v1/patches/rollback',
     '$_arrived: the patch may have been deactivated. Run "fcp codepush '
-        'status" to see whether patch patch-1 is still active before you '
-        'run this command again.',
+        'status --app-id <your app id>" to see whether patch patch-1 is '
+        'still active before you run this command again.',
   ),
   'keys register': (
     'PATCH /api/v1/apps',
@@ -267,5 +268,60 @@ void main() {
         expect(shown.join('\n'), isNot(contains('may have reached')));
       });
     });
+  });
+
+  // `patch` and `rollback` send the user to `status`, and `status`
+  // stops without an app id. Neither command takes one, so the advice
+  // has to carry it: the id `status` itself would find, or — where ids
+  // are only ever passed on the command line, as in CI — a placeholder
+  // that says what belongs there.
+  group('the advice names a status command that can run:', () {
+    String adviceOf(String name) {
+      final lines = shown.last.split('\n');
+      expect(lines, hasLength(3), reason: shown.last);
+      expect(lines[0], lostLine(prefix: 'fail: '), reason: name);
+      expectNoRetryAdviceAndNothingLeaked();
+      return lines[1];
+    }
+
+    String after(String name, String status) => switch (name) {
+          'patch' => '$_arrived: the patch may have been created. Run '
+              '"$status" to see the patches of release release-1 before you '
+              'run this command again.',
+          _ => '$_arrived: the patch may have been deactivated. Run '
+              '"$status" to see whether patch patch-1 is still active '
+              'before you run this command again.',
+        };
+
+    for (final name in ['patch', 'rollback']) {
+      test('$name names the recorded app id', () async {
+        await F.writeKeyValueToRcConfig(
+          File('${F.homeDir()}/${CodePushClient.rcFileName}'),
+          'codepush_app_id',
+          'app-of-this-machine',
+        );
+        final arguments = codePushServerCommands[name]!(scratch);
+
+        final exitCode = await commandRunner.run(['codepush', ...arguments]);
+
+        expect(exitCode, ExitCode.software.code, reason: shown.join('\n'));
+        expect(
+          adviceOf(name),
+          after(name, 'fcp codepush status --app-id app-of-this-machine'),
+        );
+      });
+
+      test('$name says where the app id goes when none is recorded', () async {
+        final arguments = codePushServerCommands[name]!(scratch);
+
+        final exitCode = await commandRunner.run(['codepush', ...arguments]);
+
+        expect(exitCode, ExitCode.software.code, reason: shown.join('\n'));
+        expect(
+          adviceOf(name),
+          after(name, 'fcp codepush status --app-id <your app id>'),
+        );
+      });
+    }
   });
 }

@@ -36,12 +36,17 @@ void main() {
   /// How the stand-in answers the "has the user approved yet?" poll.
   late Future<void> Function(HttpRequest request) answerPoll;
 
+  /// The seconds between polls that the stand-in asks for.
+  late Object? interval;
+
   setUp(() async {
     tempHome.setUp();
     logger = MockLogger();
     shown = recordOutput(logger);
     requests = [];
     opened = [];
+    // The smallest the command accepts.
+    interval = 1;
 
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     address = 'http://127.0.0.1:${server.port}';
@@ -57,8 +62,7 @@ void main() {
               'device_code': 'device-code-marker',
               'user_code': 'ABCD-1234',
               'authorize_url': '$address/authorize?code=ABCD-1234',
-              // Seconds between polls: the smallest the command accepts.
-              'interval': 1,
+              'interval': interval,
             }),
           );
         await request.response.close();
@@ -110,6 +114,37 @@ void main() {
     // Later commands go where the login went.
     expect(await CodePushClient.getServerUrl(), address);
   });
+
+  // The server names the wait between polls. Zero used to end the
+  // sign-in with a division error, and a negative value with "timed
+  // out" before a single poll.
+  for (final unusable in [0, -5]) {
+    test(
+        'an interval of $unusable from the server still polls, a second '
+        'later, and signs in', () async {
+      interval = unusable;
+      answerPoll = (request) async {
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write(json.encode({'status': 'complete', 'token': 'tok-NEW'}));
+        await request.response.close();
+      };
+      final watch = Stopwatch()..start();
+
+      final exitCode = await runLogin(['--server', address]);
+
+      expect(exitCode, ExitCode.success.code, reason: shown.join('\n'));
+      expect(
+        requests,
+        ['POST /api/v1/auth/device', 'GET /api/v1/auth/device'],
+      );
+      expect(watch.elapsed, greaterThanOrEqualTo(const Duration(seconds: 1)));
+      expect(shown, contains('complete: Authenticated successfully'));
+      expect(shown.join('\n'), isNot(contains('Timed out')));
+      expect(await CodePushClient.getStoredToken(), 'tok-NEW');
+    });
+  }
 
   test(
       'a connection lost while waiting ends the spinner with the message, '

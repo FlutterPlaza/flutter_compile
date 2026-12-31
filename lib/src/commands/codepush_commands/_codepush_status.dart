@@ -134,29 +134,25 @@ class CodePushStatusSubCommand extends Command<int> {
       final appName = releasesResult['app_name'] as String?;
 
       if (asJson) {
-        // Fetch patch counts per release and compute a total.
-        var totalPatches = 0;
+        // A patch count per release, and their total. A count that
+        // could not be read is null, never 0, and then so is the total:
+        // a reader must be able to tell "no patches" from "not known".
+        final pass = _PatchPass(client, token, serverUrl, oneLine: true);
+        int? totalPatches = 0;
         final enrichedReleases = <Map<String, dynamic>>[];
         for (final r in releases) {
           final release = Map<String, dynamic>.from(r as Map);
           final rid = release['id'] as String?;
-          var count = 0;
-          if (rid != null) {
-            try {
-              final pRes = await client.listPatches(
-                token: token,
-                releaseId: rid,
-              );
-              final list = pRes['patches'] as List<dynamic>? ?? [];
-              count = list.length;
-            } on Exception {
-              // Leave count at 0 on failure.
-            }
-          }
+          final count = rid == null ? 0 : (await pass.read(rid))?.length;
           release['patch_count'] = count;
-          totalPatches += count;
+          totalPatches = count == null || totalPatches == null
+              ? null
+              : totalPatches + count;
           enrichedReleases.add(release);
         }
+        // Exit 0 with an `error` field, as for a failed first request:
+        // the JSON is the contract, and a reader that got no JSON at
+        // all would take the app for one that is not set up.
         _logger.info(json.encode({
           'configured': true,
           'logged_in': true,
@@ -164,6 +160,7 @@ class CodePushStatusSubCommand extends Command<int> {
           'app_name': appName,
           'releases': enrichedReleases,
           'total_patches': totalPatches,
+          if (pass.incomplete) 'error': pass.whatIsMissing(releases.length),
         }));
         return ExitCode.success.code;
       }
@@ -176,6 +173,7 @@ class CodePushStatusSubCommand extends Command<int> {
         return ExitCode.success.code;
       }
 
+      final pass = _PatchPass(client, token, serverUrl, oneLine: false);
       _logger.info('');
       for (final r in releases) {
         final release = r as Map<String, dynamic>;
@@ -183,13 +181,10 @@ class CodePushStatusSubCommand extends Command<int> {
         _logger.info('    ID:      ${release['id']}');
         _logger.info('    Created: ${release['created_at']}');
 
-        final patchesResult = await client.listPatches(
-          token: token,
-          releaseId: release['id'] as String,
-        );
-
-        final patches = patchesResult['patches'] as List<dynamic>? ?? [];
-        if (patches.isEmpty) {
+        final patches = await pass.read(release['id'] as String);
+        if (patches == null) {
+          _logger.info('    Patches: could not be read');
+        } else if (patches.isEmpty) {
           _logger.info('    Patches: none');
         } else {
           _logger.info('    Patches:');
@@ -204,6 +199,12 @@ class CodePushStatusSubCommand extends Command<int> {
         _logger.info('');
       }
 
+      if (pass.incomplete) {
+        // Every release is listed above; what is missing is said last,
+        // and the exit code is the one a failed first request gives.
+        _logger.err(pass.whatIsMissing(releases.length));
+        return ExitCode.software.code;
+      }
       return ExitCode.success.code;
     } catch (e) {
       if (asJson) {
@@ -230,5 +231,82 @@ class CodePushStatusSubCommand extends Command<int> {
     } finally {
       client.close();
     }
+  }
+}
+
+/// Reads the patches of one release after another.
+///
+/// A release whose patches cannot be read reads as null — not known —
+/// and never as an empty list: "none" and 0 are only ever what the
+/// server said. When the server answers with an error for one release,
+/// the next one is still asked for. When the connection fails, nothing
+/// more is asked: each further try could wait out a deadline, and the
+/// releases that are left read as null too.
+class _PatchPass {
+  _PatchPass(
+    this._client,
+    this._token,
+    this._serverUrl, {
+    required this.oneLine,
+  });
+
+  final CodePushClient _client;
+  final String _token;
+  final String _serverUrl;
+
+  /// Whether [whatIsMissing] is one line, for structured output.
+  final bool oneLine;
+
+  /// Why the first release that could not be read could not be.
+  String? _why;
+
+  /// Whether the connection failed, so that nothing more is asked.
+  var _connectionFailed = false;
+
+  /// How many releases were not read.
+  var _unread = 0;
+
+  /// Whether the patches of at least one release could not be read.
+  bool get incomplete => _unread > 0;
+
+  /// The patches of [releaseId], or null when they could not be read.
+  Future<List<dynamic>?> read(String releaseId) async {
+    if (!_connectionFailed) {
+      try {
+        final result = await _client.listPatches(
+          token: _token,
+          releaseId: releaseId,
+        );
+        final statusCode = result['status_code'] as int;
+        // 404: the release went away after it was listed, and has no
+        // patches to show.
+        if (statusCode == 200 || statusCode == 404) {
+          return result['patches'] as List<dynamic>? ?? const [];
+        }
+        _why ??= 'The server answered with an error for release $releaseId: '
+            '${result['error'] ?? 'HTTP $statusCode'}.';
+      } on Exception catch (e) {
+        final lost = connectionFailureMessage(
+          e,
+          _serverUrl,
+          oneLine: oneLine,
+          ifSent: IfSent.readOnly,
+        );
+        _connectionFailed = lost != null;
+        _why ??=
+            lost ?? 'The answer for release $releaseId could not be read: $e';
+      }
+    }
+    _unread++;
+    return null;
+  }
+
+  /// What to tell the user when [incomplete]: how much is missing, then
+  /// why. [releases] is how many releases there are.
+  String whatIsMissing(int releases) {
+    final lead = 'The patches of $_unread of $releases '
+        '${releases == 1 ? 'release' : 'releases'} could not be read, so '
+        'the ${oneLine ? 'patch counts are' : 'list above is'} incomplete.';
+    return '$lead${oneLine ? ' ' : '\n'}$_why';
   }
 }

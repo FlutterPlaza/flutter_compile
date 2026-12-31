@@ -36,6 +36,21 @@ class CodePushLoginSubCommand extends Command<int> {
   /// real browser.
   final Future<void> Function(String url) _openBrowser;
 
+  /// Seconds between two polls when the server names none.
+  static const defaultPollSeconds = 2;
+
+  /// The seconds to wait between two polls of the browser sign-in, from
+  /// the `interval` of the server's answer.
+  ///
+  /// Held to 1–60. Zero cannot be waited in turns, a negative value
+  /// would end the wait before the first poll, and a very large one
+  /// would use up the five minutes the sign-in is given without asking
+  /// once. A missing or non-numeric value means [defaultPollSeconds].
+  static int pollSeconds(Object? fromServer) {
+    if (fromServer is! num || fromServer.isNaN) return defaultPollSeconds;
+    return fromServer.clamp(1, 60).toInt();
+  }
+
   @override
   final String name = 'login';
   @override
@@ -102,7 +117,7 @@ class CodePushLoginSubCommand extends Command<int> {
       final deviceCode = data['device_code'] as String;
       final userCode = data['user_code'] as String;
       final authorizeUrl = data['authorize_url'] as String;
-      final interval = data['interval'] as int? ?? 2;
+      final interval = pollSeconds(data['interval']);
 
       // Step 2: Open browser.
       _logger.info('Your authorization code: $userCode');

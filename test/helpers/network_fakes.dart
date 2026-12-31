@@ -50,9 +50,10 @@ class WireServer {
 
   /// A server that gives every request [answer]'s response. [answer]
   /// receives the request line without the protocol version, for
-  /// example `POST /api/v1/apps`.
+  /// example `POST /api/v1/apps`. Where it returns null the server
+  /// hangs up on that request instead, as [hangingUp] does on all.
   static Future<WireServer> answering(
-    WireAnswer Function(String request) answer,
+    WireAnswer? Function(String request) answer,
   ) =>
       _start(answer);
 
@@ -63,7 +64,7 @@ class WireServer {
   static Future<WireServer> hangingUp() => _start(null);
 
   static Future<WireServer> _start(
-    WireAnswer Function(String request)? answer,
+    WireAnswer? Function(String request)? answer,
   ) async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final wire = WireServer._(server, answer);
@@ -72,7 +73,7 @@ class WireServer {
   }
 
   final ServerSocket _server;
-  final WireAnswer Function(String request)? _answer;
+  final WireAnswer? Function(String request)? _answer;
 
   /// `METHOD target` of every request that arrived in full, in order,
   /// as written by the client.
@@ -97,7 +98,7 @@ class WireServer {
 
         final answer = _answer?.call(request.$1);
         if (answer != null) {
-          final body = utf8.encode(answer.body);
+          final body = answer.bytes;
           socket
             ..add(
               ascii.encode(
@@ -172,8 +173,11 @@ class WireServer {
 /// What a [WireServer] answers with: a status and a JSON body.
 class WireAnswer {
   WireAnswer.json(this.status, Map<String, dynamic> body)
-      : body = json.encode(body);
+      : bytes = utf8.encode(json.encode(body));
+
+  /// An answer whose body is [bytes] as they are, text or not.
+  WireAnswer.bytes(this.status, this.bytes);
 
   final int status;
-  final String body;
+  final List<int> bytes;
 }

@@ -1470,15 +1470,15 @@ class CodePushPatchSubCommand extends Command<int> {
 
         return ExitCode.success.code;
       } catch (e) {
+        final status = await statusCommandAdvice();
         progress.fail(
           connectionFailureMessage(
                 e,
                 serverUrl,
                 ifSent: IfSent.mayHave(
                   'the patch may have been created',
-                  check: 'Run "fcp codepush status" to see the patches of '
-                      'release $releaseId before you run this command '
-                      'again.',
+                  check: 'Run "$status" to see the patches of release '
+                      '$releaseId before you run this command again.',
                 ),
               ) ??
               'Failed: $e',
