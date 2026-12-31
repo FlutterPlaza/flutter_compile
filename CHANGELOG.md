@@ -3,7 +3,8 @@
 ## Unreleased
 
 - iOS release builds now prepare the app so that more kinds of patch apply safely, including patches that rely on the app's dependency packages as well as its own code. Apps already in the field need one fresh `fcp codepush release --build` to benefit. `--no-extendable-widgets` opts a release out of the widget part of that preparation (see `--help`).
-- The first iOS release after upgrading recompiles once more than usual, and a release after the app's set of Dart libraries changes compiles from scratch. A release build that cannot apply the preparation now fails with guidance.
+- The first iOS release after upgrading recompiles once more than usual, and a release after the app's set of Dart libraries changes compiles from scratch.
+- **Behavior change:** an iOS release build that cannot apply the preparation fails with guidance rather than completing without it.
 - `fcp codepush patch` warns when the target iOS release was built without this preparation; `--allow-unguarded-release` acknowledges the warning. Releases created by older versions draw no warning.
 - **Behavior change:** `fcp codepush release` for iOS requires a baseline identity. `--build` adds one automatically. For a pre-built app the id is read from the app when available; otherwise pass the id that app embeds with `--baseline-id`, or, for special cases only, opt out with `--allow-missing-baseline`. A release without an identity is now rejected with guidance instead of being created. In a read-only checkout (some CI mounts), make `ios/Runner/` writable or commit an `FCPBaselineId` into `ios/Runner/Info.plist` beforehand.
 - **Behavior change:** `release` and `patch` check their arguments before any build work starts. Invalid or empty values (for example `--rollout 50%`) are rejected with guidance, and build-only flags without `--build`, or iOS-only flags on another platform, draw a warning.
