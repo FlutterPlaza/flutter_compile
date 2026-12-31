@@ -125,21 +125,34 @@ void main() {
     expect(exitCode, ExitCode.software.code);
     expect(shown, contains('progress: Waiting for authorization'));
     final lines = shown.last.split('\n');
+    expect(lines, hasLength(3));
+    // The poll had reached the server: this is a lost connection, not
+    // a server that could not be reached.
     expect(
-      lines.first,
-      startsWith(
-        'fail: Could not reach the code push server at $address: the '
-        'connection failed',
+      lines[0],
+      matches(
+        RegExp(
+          '^fail: The connection to the code push server at '
+          '${RegExp.escape(address)} was lost before its answer arrived'
+          r'( \([^()]+\))?\.$',
+        ),
       ),
     );
-    expect(lines, hasLength(3));
     expect(
-      lines.last,
-      'To use a different server, run "fcp codepush login --server <url>" '
-      'or "fcp config set codepush_server <url>". The default is '
+      lines[1],
+      'The request may have reached the server. Nothing was saved on this '
+      'machine: the sign-in did not complete.',
+    );
+    expect(
+      lines[2],
+      'If this keeps happening, check that the address is right, including '
+      'http:// or https://, and your network connection. To use a different '
+      'server, run "fcp codepush login --server <url>" or "fcp config set '
+      'codepush_server <url>". The default is '
       'https://api.codepush.flutterplaza.com.',
     );
     final everything = shown.join('\n');
+    expect(everything.toLowerCase(), isNot(contains('try again')));
     expect(everything, isNot(contains('device-code-marker')));
     expect(everything, isNot(contains('Exception')));
     expect(await CodePushClient.getStoredToken(), isNull);

@@ -6,6 +6,7 @@ import 'package:flutter_compile/src/shared/codepush_client.dart';
 import 'package:mason_logger/mason_logger.dart';
 import 'package:test/test.dart';
 
+import '../../../helpers/codepush_commands.dart';
 import '../../../helpers/network_fakes.dart';
 import '../../../helpers/recording_logger.dart';
 import '../../../helpers/temp_home.dart';
@@ -56,68 +57,44 @@ void main() {
     expect(everything, isNot(contains('saved-login-marker')));
   }
 
-  /// A keypair on disk, so a command that needs one does not generate it.
-  File writeKeypair() {
-    final dir = Directory(CodePushClient.signingKeyDir())
-      ..createSync(recursive: true);
-    File('${dir.path}/${CodePushClient.signingPrivateKeyName}')
-        .writeAsStringSync('not a real private key\n');
-    return File('${dir.path}/${CodePushClient.signingPublicKeyName}')
-      ..writeAsStringSync(
-        '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n',
-      );
-  }
-
-  final commands = <String, List<String> Function()>{
-    'account': () => ['account'],
-    'status': () => ['status', '--app-id', 'app-1'],
-    'apps list': () => ['apps', 'list'],
-    'apps create': () => ['apps', 'create', '--name', 'demo'],
-    'billing usage': () => ['billing', 'usage'],
-    'rollback': () => ['rollback', '--patch-id', 'patch-1'],
-    'keys register': () => [
-          'keys',
-          'register',
-          '--app-id',
-          'app-1',
-          '--public-key',
-          writeKeypair().path,
-        ],
-    'init': () {
-      writeKeypair();
-      return ['init', '--name', 'demo'];
-    },
-    'release': () => [
-          'release',
-          '--app-id',
-          'app-1',
-          '--version',
-          '1.0.0+1',
-          '--platform',
-          'apk',
-          '--flutter-version',
-          '3.41.2',
-          '--snapshot',
-          (File('${scratch.path}/libapp.so')..writeAsBytesSync([1, 2, 3])).path,
-        ],
-    'patch': () => [
-          'patch',
-          '--release-id',
-          'release-1',
-          '--unsigned',
-          '--patch-file',
-          (File('${scratch.path}/update.bin')..writeAsBytesSync([1, 2, 3]))
-              .path,
-        ],
-  };
-
-  commands.forEach((name, arguments) {
+  codePushServerCommands.forEach((name, arguments) {
     test('$name names the server and the way to choose another', () async {
-      final exitCode = await commandRunner.run(['codepush', ...arguments()]);
+      final exitCode = await commandRunner.run(
+        ['codepush', ...arguments(scratch)],
+      );
 
       expect(exitCode, ExitCode.software.code, reason: shown.join('\n'));
       expect(shown.last, 'fail: ${expectedMessage()}');
       expectNothingLeaked();
+    });
+  });
+
+  // A connection that never opens must not hold a command for as long
+  // as the operating system is prepared to wait.
+  group('gives up on a connection that does not open in time:', () {
+    final commands = <String, List<String> Function(Directory)>{
+      ...codePushServerCommands,
+      'login': (_) => ['login'],
+      'login --api-key': (_) => ['login', '--api-key', 'key-1'],
+    };
+
+    commands.forEach((name, arguments) {
+      test(name, () async {
+        final network = FailingNetwork(
+          const SocketException('Connection refused'),
+        );
+
+        await HttpOverrides.runWithHttpOverrides(
+          () => commandRunner.run(['codepush', ...arguments(scratch)]),
+          network,
+        );
+
+        expect(network.attempts, isNotEmpty);
+        expect(network.clients, isNotEmpty);
+        for (final client in network.clients) {
+          expect(client.connectionTimeout, CodePushClient.connectDeadline);
+        }
+      });
     });
   });
 

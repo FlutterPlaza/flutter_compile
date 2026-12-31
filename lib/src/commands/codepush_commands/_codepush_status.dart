@@ -212,13 +212,19 @@ class CodePushStatusSubCommand extends Command<int> {
           'logged_in': false,
           'releases': <Map<String, dynamic>>[],
           'total_patches': 0,
-          'error':
-              connectionFailureMessage(e, serverUrl, oneLine: true) ?? '$e',
+          'error': connectionFailureMessage(
+                e,
+                serverUrl,
+                oneLine: true,
+                ifSent: IfSent.readOnly,
+              ) ??
+              '$e',
         }));
         return ExitCode.success.code;
       }
       progress?.fail(
-        connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+        connectionFailureMessage(e, serverUrl, ifSent: IfSent.readOnly) ??
+            'Failed: $e',
       );
       return ExitCode.software.code;
     } finally {

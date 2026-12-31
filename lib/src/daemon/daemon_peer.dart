@@ -65,15 +65,22 @@ class DaemonPeer {
 
   /// Awaits one code push server [call] for an RPC method.
   ///
-  /// When the server cannot be reached, the caller gets an RPC error
-  /// that names the server and says how to choose another — not the
-  /// raw exception with its stack trace, which is what an uncaught
-  /// error is turned into.
+  /// When the server cannot be reached, when the connection is lost
+  /// before its answer, or when the saved address cannot be used, the
+  /// caller gets an RPC error that says so on one line and how to
+  /// choose another server — not the raw exception with its stack
+  /// trace, which is what an uncaught error is turned into.
   static Future<T> _serverCall<T>(String serverUrl, Future<T> call) async {
     try {
       return await call;
     } catch (e) {
-      final message = connectionFailureMessage(e, serverUrl, oneLine: true);
+      // Every method that comes through here only reads.
+      final message = connectionFailureMessage(
+        e,
+        serverUrl,
+        oneLine: true,
+        ifSent: IfSent.readOnly,
+      );
       if (message == null) rethrow;
       throw rpc.RpcException(-32603, message);
     }
@@ -183,7 +190,10 @@ class DaemonPeer {
 
     _peer.registerMethod('config.set', (rpc.Parameters params) async {
       final key = normalizeConfigKey(params['key'].asString);
-      final value = params['value'].asString;
+      final given = params['value'].asString;
+      final refusal = configValueRefusal(key, given);
+      if (refusal != null) throw rpc.RpcException.invalidParams(refusal);
+      final value = configValueToSave(key, given);
       final home = F.homeDir();
       final rcConfigFile = File('$home/.flutter_compilerc');
       await F.writeKeyValueToRcConfig(rcConfigFile, key, value);

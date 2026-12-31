@@ -9,8 +9,9 @@ import 'package:mason_logger/mason_logger.dart';
 /// describe — and follow — the same order: the option, then the saved
 /// server, then the hosted default.
 const String kServerOptionHelp =
-    'Code push server URL. Defaults to the server saved by an earlier '
-    'login or by `fcp config set codepush_server <url>`, then to '
+    'Code push server URL, starting with http:// or https://. Defaults '
+    'to the server saved by an earlier login or by '
+    '`fcp config set codepush_server <url>`, then to '
     '${Constants.codePushDefaultServer}. The server you log in to is '
     'saved for later commands.';
 

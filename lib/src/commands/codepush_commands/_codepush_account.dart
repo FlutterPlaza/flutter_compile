@@ -109,13 +109,19 @@ class CodePushAccountSubCommand extends Command<int> {
       if (asJson) {
         _logger.info(json.encode({
           'logged_in': false,
-          'error':
-              connectionFailureMessage(e, serverUrl, oneLine: true) ?? '$e',
+          'error': connectionFailureMessage(
+                e,
+                serverUrl,
+                oneLine: true,
+                ifSent: IfSent.readOnly,
+              ) ??
+              '$e',
         }));
         return ExitCode.success.code;
       }
       progress?.fail(
-        connectionFailureMessage(e, serverUrl) ?? 'Failed to connect: $e',
+        connectionFailureMessage(e, serverUrl, ifSent: IfSent.readOnly) ??
+            'Failed to connect: $e',
       );
       return ExitCode.software.code;
     } finally {

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
+import 'package:flutter_compile/src/shared/codepush_server_url.dart';
 import 'package:flutter_compile/src/shared/constants.dart';
 import 'package:flutter_compile/src/shared/functions.dart';
 import 'package:mason_logger/mason_logger.dart';
@@ -45,6 +46,24 @@ String normalizeConfigKey(String key) {
   };
   return keyMap[key] ?? key;
 }
+
+/// Why [value] cannot be saved for [key], or null when it can.
+///
+/// Only `codepush_server` is checked. It is the key the code push
+/// messages tell the user to set, and every later request is built
+/// from it, so a value that is not an absolute http(s) address is
+/// refused. Shared, with [configValueToSave], by `fcp config set` and
+/// the daemon's `config.set`, so the two accept the same values.
+String? configValueRefusal(String key, String value) {
+  if (key != Constants.codePushServerKey) return null;
+  final refusal = serverUrlRefusal(value);
+  return refusal == null ? null : '$refusal Nothing was saved.';
+}
+
+/// [value] as it is written for [key]: a server address in the form
+/// the commands use (see [checkServerUrl]), anything else as given.
+String configValueToSave(String key, String value) =>
+    key == Constants.codePushServerKey ? normalizeServerUrl(value) : value;
 
 /// The reserved key under which machine-readable config output carries
 /// [ProjectScopedKeyAdvisory] entries, mapped by config key.
@@ -293,7 +312,12 @@ class _ConfigSetSubCommand extends Command<int> {
     }
 
     final key = normalizeConfigKey(rest[0]);
-    final value = rest[1];
+    final refusal = configValueRefusal(key, rest[1]);
+    if (refusal != null) {
+      _logger.err(refusal);
+      return ExitCode.usage.code;
+    }
+    final value = configValueToSave(key, rest[1]);
     final home = F.homeDir();
     final rcConfigFile = File('$home/.flutter_compilerc');
 

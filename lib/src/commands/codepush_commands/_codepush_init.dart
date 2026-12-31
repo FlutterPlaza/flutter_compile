@@ -5,6 +5,7 @@ import 'package:args/command_runner.dart';
 import 'package:flutter_compile/src/shared/codepush_build_service.dart';
 import 'package:flutter_compile/src/shared/codepush_client.dart';
 import 'package:flutter_compile/src/shared/codepush_connection_failure.dart';
+import 'package:flutter_compile/src/shared/codepush_server_url.dart';
 import 'package:flutter_compile/src/shared/constants.dart';
 import 'package:flutter_compile/src/shared/functions.dart';
 import 'package:mason_logger/mason_logger.dart';
@@ -699,10 +700,10 @@ class CodePushInitSubCommand extends Command<int> {
     // never as a failure.
     var progressResolved = false;
 
-    final httpClient = HttpClient();
+    final httpClient = CodePushClient.newHttpClient();
     try {
-      final request =
-          await httpClient.postUrl(Uri.parse('$serverUrl/api/v1/apps'));
+      final uri = serverEndpoint(serverUrl, '/api/v1/apps');
+      final request = await whileConnecting(() => httpClient.postUrl(uri));
       request.headers.set('Authorization', 'Bearer $token');
       request.headers.set('Content-Type', 'application/json');
       request.headers.set('Accept', 'application/json');
@@ -712,8 +713,9 @@ class CodePushInitSubCommand extends Command<int> {
         if (publicKeyPemForCreate != null) 'public_key': publicKeyPemForCreate,
       }));
 
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      final response = await onceSent(request.close);
+      final body =
+          await onceSent(() => response.transform(utf8.decoder).join());
       final result = json.decode(body) as Map<String, dynamic>;
       final statusCode = response.statusCode;
 
@@ -905,8 +907,21 @@ class CodePushInitSubCommand extends Command<int> {
         );
         return ExitCode.software.code;
       }
+      // The create request may have arrived even though no answer did:
+      // the same second-app trap as above, one step earlier.
       progress.fail(
-        connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+        connectionFailureMessage(
+              e,
+              serverUrl,
+              ifSent: const IfSent.mayHave(
+                'the app may have been created',
+                check: 'Run "fcp codepush apps list" to see whether it is '
+                    'there. If it is, run "fcp codepush init --app-id <id>" '
+                    'in this project: running "fcp codepush init" again '
+                    'would create a second app.',
+              ),
+            ) ??
+            'Failed: $e',
       );
       return ExitCode.software.code;
     } finally {

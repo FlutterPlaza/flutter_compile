@@ -1471,7 +1471,17 @@ class CodePushPatchSubCommand extends Command<int> {
         return ExitCode.success.code;
       } catch (e) {
         progress.fail(
-          connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+          connectionFailureMessage(
+                e,
+                serverUrl,
+                ifSent: IfSent.mayHave(
+                  'the patch may have been created',
+                  check: 'Run "fcp codepush status" to see the patches of '
+                      'release $releaseId before you run this command '
+                      'again.',
+                ),
+              ) ??
+              'Failed: $e',
         );
         return ExitCode.software.code;
       }

@@ -153,7 +153,7 @@ fcp codepush patch --build --rollout 25    # ship a signed patch at 25% rollout
 fcp codepush rollback --patch-id <id>      # roll a patch back
 ```
 
-`fcp codepush login` signs in to the hosted service (`https://api.codepush.flutterplaza.com`). To use a different server, run `fcp codepush login --server <url>` — the server you sign in to is saved and used by every later command — or change the saved one with `fcp config set codepush_server <url>`.
+`fcp codepush login` signs in to the hosted service (`https://api.codepush.flutterplaza.com`). To use a different server, run `fcp codepush login --server <url>` — the server you sign in to is saved and used by every later command — or change the saved one with `fcp config set codepush_server <url>`. The address is a full `http://` or `https://` URL.
 
 **Full documentation:** [codepush.flutterplaza.com/docs](https://codepush.flutterplaza.com/docs) — runtime SDK integration, signing key management, channel-based rollouts, admin console, and the runtime Flutter plugin ([`flutterplaza_code_push`](https://pub.dev/packages/flutterplaza_code_push)). See the [pricing page](https://codepush.flutterplaza.com/#pricing) for plan limits.
 

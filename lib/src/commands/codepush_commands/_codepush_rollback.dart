@@ -66,7 +66,17 @@ class CodePushRollbackSubCommand extends Command<int> {
       return ExitCode.success.code;
     } catch (e) {
       progress.fail(
-        connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+        connectionFailureMessage(
+              e,
+              serverUrl,
+              ifSent: IfSent.mayHave(
+                'the patch may have been deactivated',
+                check: 'Run "fcp codepush status" to see whether patch '
+                    '$patchId is still active before you run this command '
+                    'again.',
+              ),
+            ) ??
+            'Failed: $e',
       );
       return ExitCode.software.code;
     } finally {

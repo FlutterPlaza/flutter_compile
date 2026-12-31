@@ -2028,8 +2028,20 @@ class CodePushReleaseSubCommand extends Command<int> {
 
       return ExitCode.success.code;
     } catch (e) {
+      // No answer is not "not created": the upload may have arrived,
+      // and the server accepts a second release for the same version.
       progress.fail(
-        connectionFailureMessage(e, serverUrl) ?? 'Failed: $e',
+        connectionFailureMessage(
+              e,
+              serverUrl,
+              ifSent: IfSent.mayHave(
+                'the release may have been created',
+                check: 'Run "fcp codepush status --app-id $appId" to see '
+                    "the app's releases before you run this command "
+                    'again: a second run would create a second release.',
+              ),
+            ) ??
+            'Failed: $e',
       );
       return ExitCode.software.code;
     } finally {

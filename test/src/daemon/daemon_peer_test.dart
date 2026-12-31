@@ -614,5 +614,125 @@ void main() {
         });
       });
     });
+
+    // The request did arrive; only the answer is missing. The three
+    // methods read, so the message says nothing was changed — on one
+    // line, like every other `error.message`.
+    group('code push RPCs when the connection is lost before the answer', () {
+      late WireServer server;
+
+      setUp(() async {
+        server = await WireServer.hangingUp();
+        addTearDown(server.close);
+        await CodePushClient.storeToken('saved-login-marker');
+        await CodePushClient.storeServerUrl(server.address);
+      });
+
+      final calls = <String, Map<String, dynamic>?>{
+        'codepush.account': null,
+        'codepush.status': {'app_id': 'app-1'},
+        'codepush.patches': {'release_id': 'release-1'},
+      };
+
+      calls.forEach((method, params) {
+        test('$method says the request may have reached the server', () async {
+          final msg = await request(method, params: params);
+
+          expect(msg['result'], isNull);
+          expect(server.requests, hasLength(1));
+          final error = msg['error'] as Map<String, dynamic>;
+          expect(error['code'], -32603);
+          final message = error['message'] as String;
+          expect(message, isNot(contains('\n')));
+          expect(
+            message,
+            matches(
+              RegExp(
+                '^The connection to the code push server at '
+                '${RegExp.escape(server.address)} was lost before its '
+                r'answer arrived( \([^()]+\))?\. The request may have '
+                r'reached the server\. It only reads from the server, so '
+                r'nothing was changed there\. If this keeps happening, '
+                r'check that the address is right, including http:// or '
+                r'https://, and your network connection\. To use a '
+                r'different server, run "fcp codepush login --server <url>" '
+                r'or "fcp config set codepush_server <url>"\. The default '
+                r'is https://api\.codepush\.flutterplaza\.com\.$',
+              ),
+            ),
+          );
+          expect(message.toLowerCase(), isNot(contains('try again')));
+          expect((error['data'] as Map).keys, ['request']);
+          expect(json.encode(msg), isNot(contains('Exception')));
+          expect(json.encode(msg), isNot(contains('saved-login-marker')));
+        });
+      });
+    });
+
+    group('code push RPCs when the saved server address cannot be used', () {
+      test('say what is wrong with it, and send nothing', () async {
+        await CodePushClient.storeToken('saved-login-marker');
+        await writeMachine('codepush_server', 'localhost:8090');
+        final network = FailingNetwork(
+          const SocketException('Connection refused'),
+        );
+
+        final msg = await HttpOverrides.runWithHttpOverrides(
+          () => request('codepush.account'),
+          network,
+        );
+
+        final error = msg['error'] as Map<String, dynamic>;
+        expect(error['code'], -32603);
+        expect(
+          error['message'],
+          'The code push server address "localhost:8090" cannot be used: it '
+          'must start with http:// or https://. Save a full address, for '
+          'example https://api.codepush.flutterplaza.com (the default), '
+          'with "fcp config set codepush_server <url>" or "fcp codepush '
+          'login --server <url>".',
+        );
+        expect(network.attempts, isEmpty);
+        expect((error['data'] as Map).keys, ['request']);
+      });
+    });
+
+    group('config.set for the code push server', () {
+      test('saves the address in the form the commands use', () async {
+        final msg = await request(
+          'config.set',
+          params: {'key': 'codepush_server', 'value': 'HTTP://127.0.0.1:4011/'},
+        );
+
+        expect(msg['error'], isNull);
+        expect(
+          msg['result'],
+          {'key': 'codepush_server', 'value': 'http://127.0.0.1:4011'},
+        );
+        expect(await CodePushClient.getServerUrl(), 'http://127.0.0.1:4011');
+      });
+
+      test('refuses a value that is not an address, and saves nothing',
+          () async {
+        await CodePushClient.storeServerUrl('http://127.0.0.1:4010');
+
+        final msg = await request(
+          'config.set',
+          params: {'key': 'codepush_server', 'value': 'localhost:8090'},
+        );
+
+        expect(msg['result'], isNull);
+        final error = msg['error'] as Map<String, dynamic>;
+        expect(error['code'], -32602);
+        expect(
+          error['message'],
+          'The code push server address "localhost:8090" cannot be used: it '
+          'must start with http:// or https://. Give the full address, for '
+          'example https://api.codepush.flutterplaza.com (the default). '
+          'Nothing was saved.',
+        );
+        expect(await CodePushClient.getServerUrl(), 'http://127.0.0.1:4010');
+      });
+    });
   });
 }
